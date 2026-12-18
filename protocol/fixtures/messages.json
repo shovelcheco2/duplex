@@ -1,0 +1,22 @@
+{
+  "valid": [
+    {"v": 1, "type": "hello", "id": "7f1c9a52-3b0e-4c8e-9d6f-2a4b5c6d7e8f", "payload": {"name": "Pixel", "capabilities": ["ping"]}},
+    {"v": 1, "type": "ping", "id": "0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d", "payload": {}},
+    {"v": 1, "type": "pong", "id": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9", "payload": {"re": "0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d"}},
+    {"v": 1, "type": "error", "id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d", "payload": {"code": "unsupported_type"}}
+  ],
+  "invalid": [
+    {"raw": "not json", "error": "bad_message"},
+    {"raw": "[1, 2]", "error": "bad_message"},
+    {"raw": "{\"v\": 1, \"type\": \"ping\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\"}", "error": "bad_message"},
+    {"raw": "{\"v\": 1, \"type\": \"ping\", \"id\": \"abc\", \"payload\": {}}", "error": "bad_message"},
+    {"raw": "{\"v\": 1, \"type\": \"ping\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {}, \"extra\": 1}", "error": "bad_message"},
+    {"raw": "{\"v\": 2, \"type\": \"ping\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {}}", "error": "unsupported_version"},
+    {"raw": "{\"v\": true, \"type\": \"ping\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {}}", "error": "unsupported_version"},
+    {"raw": "{\"v\": 1, \"type\": \"run.command\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {}}", "error": "unsupported_type"},
+    {"raw": "{\"v\": 1, \"type\": \"ping\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"x\": 1}}", "error": "bad_payload"},
+    {"raw": "{\"v\": 1, \"type\": \"hello\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"name\": \"\", \"capabilities\": []}}", "error": "bad_payload"},
+    {"raw": "{\"v\": 1, \"type\": \"hello\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"name\": \"a\\nb\", \"capabilities\": []}}", "error": "bad_payload"},
+    {"raw": "{\"v\": 1, \"type\": \"pong\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"re\": \"x\"}}", "error": "bad_payload"}
+  ]
+}

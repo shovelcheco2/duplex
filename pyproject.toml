@@ -1,0 +1,9 @@
+[project]
+name = "duplex"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = ["aiohttp>=3.9", "cryptography>=41", "qrcode>=7"]
+
+[tool.pytest.ini_options]
+pythonpath = ["desktop"]
+testpaths = ["desktop/tests"]

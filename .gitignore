@@ -1,0 +1,13 @@
+CLAUDE.md
+AGENTS.md
+*-PLANO.md
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+android/.idea/
