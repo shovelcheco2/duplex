@@ -10,6 +10,7 @@ from .hub import Hub
 from .identity import Identity
 from .pairing import PAIRING_TTL, PairingError, PairingWindow
 from .store import Device
+from .transfers import TransferError
 
 log = logging.getLogger("duplex")
 
@@ -40,6 +41,8 @@ class DuplexServer:
         app.router.add_post("/v1/pair", self._pair)
         app.router.add_get("/v1/events", self._events)
         app.router.add_delete("/v1/device", self._unpair)
+        app.router.add_put("/v1/transfers/{transfer_id}/content", self._upload)
+        app.router.add_get("/v1/transfers/{transfer_id}/content", self._download)
         return app
 
     async def _pair(self, request: web.Request) -> web.Response:
@@ -100,6 +103,29 @@ class DuplexServer:
             return _error(401, "unauthorized")
         await self.hub.revoke(device.id)
         return web.Response(status=204)
+
+
+    async def _content(self, request: web.Request, handler) -> web.StreamResponse:
+        device = self._authenticate(request)
+        if device is None:
+            return _error(401, "unauthorized")
+        transfer_id = request.match_info["transfer_id"]
+        if not protocol.is_uuid(transfer_id):
+            return _error(404, "not_found")
+        try:
+            return await handler(device.id, transfer_id, request)
+        except TransferError as e:
+            return _error(e.status, e.code)
+
+    async def _upload(self, request: web.Request) -> web.StreamResponse:
+        async def handler(device_id, transfer_id, req):
+            await self.hub.transfers.receive(device_id, transfer_id, req)
+            return web.Response(status=204)
+
+        return await self._content(request, handler)
+
+    async def _download(self, request: web.Request) -> web.StreamResponse:
+        return await self._content(request, self.hub.transfers.serve)
 
 
 async def start(server: DuplexServer, sock: socket.socket) -> web.AppRunner:

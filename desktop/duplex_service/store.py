@@ -31,6 +31,29 @@ class Activity:
     delivered: bool
 
 
+FINAL_STATES = frozenset({"done", "rejected", "cancelled", "failed", "expired"})
+
+
+@dataclass(frozen=True)
+class Transfer:
+    id: str
+    device_id: str
+    direction: str
+    name: str
+    size: int
+    sha256: str
+    mime: str
+    state: str
+    at: str
+    transferred: int = 0
+    path: str | None = None
+    code: str | None = None
+
+    @property
+    def finished(self) -> bool:
+        return self.state in FINAL_STATES
+
+
 def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
@@ -53,10 +76,17 @@ _MIGRATIONS = (
     "content TEXT NOT NULL, at TEXT NOT NULL, delivered INTEGER NOT NULL,"
     "PRIMARY KEY (device_id, id));"
     "CREATE INDEX activity_at ON activity(at);",
+    "CREATE TABLE transfers ("
+    "id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,"
+    "direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),"
+    "name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, mime TEXT NOT NULL,"
+    "state TEXT NOT NULL, at TEXT NOT NULL, transferred INTEGER NOT NULL, path TEXT, code TEXT);"
+    "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
 )
 
 _DEVICE_COLUMNS = "id, name, paired_at, last_seen, battery, charging, status_at"
 _ACTIVITY_COLUMNS = "id, device_id, direction, kind, content, at, delivered"
+_TRANSFER_COLUMNS = "id, device_id, direction, name, size, sha256, mime, state, at, transferred, path, code"
 
 
 def _device(row) -> Device:
@@ -153,6 +183,32 @@ class DeviceStore:
     def clear_activity(self) -> None:
         with self._db:
             self._db.execute("DELETE FROM activity")
+
+    def save_transfer(self, item: Transfer) -> None:
+        values = tuple(getattr(item, c.strip()) for c in _TRANSFER_COLUMNS.split(","))
+        with self._db:
+            self._db.execute(
+                f"INSERT OR REPLACE INTO transfers ({_TRANSFER_COLUMNS}) VALUES ({', '.join('?' * len(values))})",
+                values,
+            )
+
+    def transfers(self, limit: int = 200) -> list[Transfer]:
+        rows = self._db.execute(f"SELECT {_TRANSFER_COLUMNS} FROM transfers ORDER BY at DESC LIMIT ?", (limit,))
+        return [Transfer(*row) for row in rows]
+
+    def clear_finished_transfers(self) -> None:
+        with self._db:
+            self._db.execute(
+                "DELETE FROM transfers WHERE state IN ('done', 'rejected', 'cancelled', 'failed', 'expired')"
+            )
+
+    def setting(self, key: str, default: str | None = None) -> str | None:
+        row = self._db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return default if row is None else row[0]
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._db:
+            self._db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
 
     def close(self) -> None:
         self._db.close()

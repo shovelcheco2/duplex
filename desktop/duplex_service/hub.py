@@ -1,11 +1,13 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
 from . import protocol
-from .store import Activity, Device, DeviceStore, now
+from .store import Activity, Device, DeviceStore, Transfer, now
+from .transfers import Transfers
 
 log = logging.getLogger("duplex")
 
@@ -25,6 +27,16 @@ class DeviceView:
     connected: bool
 
 
+def default_download_dir() -> Path:
+    try:
+        from gi.repository import GLib
+
+        found = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+    except ImportError:
+        found = None
+    return Path(found) if found else Path.home() / "Downloads"
+
+
 class Hub:
     def __init__(self, store: DeviceStore, name: str):
         self.store = store
@@ -33,6 +45,17 @@ class Hub:
         # Offers sent but not yet acknowledged, re-sent when the device says hello again.
         self._outbox: dict[str, dict[str, str]] = {}
         self._listeners: list[Listener] = []
+        self.transfers = Transfers(store, self._deliver, self._emit, self.download_dir)
+
+    def download_dir(self) -> Path:
+        configured = self.store.setting("download_dir")
+        return Path(configured) if configured else default_download_dir()
+
+    def set_download_dir(self, path: Path) -> None:
+        if not path.is_absolute() or not path.is_dir():
+            raise NotADirectoryError(str(path))
+        self.store.set_setting("download_dir", str(path))
+        self._emit("settings-changed")
 
     def subscribe(self, listener: Listener) -> None:
         self._listeners.append(listener)
@@ -51,6 +74,7 @@ class Hub:
         return device_id in self._sessions
 
     async def revoke(self, device_id: str) -> bool:
+        self.transfers.forget_device(device_id)
         removed = self.store.remove(device_id)
         self._outbox.pop(device_id, None)
         ws = self._sessions.pop(device_id, None)
@@ -115,6 +139,11 @@ class Hub:
                     log.info("%s recebido de %r", kind, device.name)
                     self._emit("activity-added", item)
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
+            case "transfer.offer":
+                await ws.send_str(protocol.build("ack", {"re": msg.id}))
+                await self.transfers.on_message(device.id, msg)
+            case "transfer.accept" | "transfer.reject" | "transfer.cancel" | "transfer.result":
+                await self.transfers.on_message(device.id, msg)
             case _:
                 await ws.send_str(protocol.build("error", {"code": "unsupported_type", "re": msg.id}))
 
@@ -130,16 +159,30 @@ class Hub:
     async def send_link(self, device_id: str, url: str) -> Activity:
         return await self._offer(device_id, "link", url, {"url": url})
 
-    async def _offer(self, device_id: str, kind: str, content: str, payload: dict) -> Activity:
+    async def send_file(self, device_id: str, path: Path) -> Transfer:
+        if device_id not in self._sessions:
+            raise NotConnected(device_id)
+        return await self.transfers.offer_file(device_id, path, self._queue)
+
+    async def _deliver(self, device_id: str, raw: str) -> bool:
         ws = self._sessions.get(device_id)
         if ws is None:
+            return False
+        await ws.send_str(raw)
+        return True
+
+    async def _queue(self, device_id: str, raw: str) -> None:
+        self._outbox.setdefault(device_id, {})[protocol.parse(raw).id] = raw
+        await self._deliver(device_id, raw)
+
+    async def _offer(self, device_id: str, kind: str, content: str, payload: dict) -> Activity:
+        if device_id not in self._sessions:
             raise NotConnected(device_id)
         raw = protocol.build(f"{kind}.offer", payload)
         # Running our own validator keeps the desktop from sending what the phone would refuse.
         msg = protocol.parse(raw)
         item = Activity(msg.id, device_id, "out", kind, content, now(), False)
         self.store.add_activity(item)
-        self._outbox.setdefault(device_id, {})[msg.id] = raw
         self._emit("activity-added", item)
-        await ws.send_str(raw)
+        await self._queue(device_id, raw)
         return item
