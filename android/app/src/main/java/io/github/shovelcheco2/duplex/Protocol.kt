@@ -9,7 +9,16 @@ object Protocol {
     const val VERSION = 1
     const val MAX_MESSAGE_BYTES = 64 * 1024
     const val MAX_NAME_LENGTH = 64
+    const val MAX_TEXT_LENGTH = 16_000
+    const val MAX_URL_LENGTH = 2048
+    const val MAX_FILE_SIZE = 1L shl 40
     val CAPABILITIES = listOf("ping")
+    val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
+    val RESULT_CODES = setOf("bad_hash", "bad_size", "io_error", "cancelled")
+
+    private val sha256 = Regex("[0-9a-f]{64}")
+    private val mime = Regex("[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
+    private val ipv6 = Regex("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*")
 
     private val envelopeKeys = setOf("v", "type", "id", "payload")
 
@@ -20,11 +29,50 @@ object Protocol {
     fun isUuid(value: Any?): Boolean =
         value is String && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
 
+    // Same rule as Python's str.isprintable(), so both ends accept the same names.
+    private fun printable(cp: Int): Boolean = when (Character.getType(cp).toByte()) {
+        Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE,
+        Character.UNASSIGNED, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> false
+        Character.SPACE_SEPARATOR -> cp == ' '.code
+        else -> true
+    }
+
+    private fun String.allPrintable() = codePoints().allMatch(::printable)
+
+    private fun String.hasLoneSurrogate() =
+        codePoints().anyMatch { Character.getType(it).toByte() == Character.SURROGATE }
+
+    private fun String.length(): Int = codePointCount(0, length)
+
     fun validName(value: Any?): Boolean =
         value is String &&
-            value.length in 1..MAX_NAME_LENGTH &&
+            value.length() in 1..MAX_NAME_LENGTH &&
             value == value.trim() &&
-            value.none { Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() }
+            value.allPrintable()
+
+    fun validFileName(value: Any?): Boolean =
+        value is String &&
+            value != "." && value != ".." &&
+            !value.hasLoneSurrogate() &&
+            value.toByteArray(Charsets.UTF_8).size in 1..255 &&
+            value.allPrintable() &&
+            value.none { it == '/' || it == '\\' }
+
+    fun validUrl(value: Any?): Boolean {
+        if (value !is String || value.length() !in 1..MAX_URL_LENGTH) return false
+        if (!value.allPrintable() || ' ' in value) return false
+        val colon = value.indexOf(':')
+        if (colon <= 0 || value.substring(0, colon).lowercase() !in setOf("http", "https")) return false
+        val rest = value.substring(colon + 1)
+        if (!rest.startsWith("//")) return false
+        val netloc = rest.substring(2).takeWhile { it != '/' && it != '?' && it != '#' }
+        val hostPort = netloc.substringAfterLast('@')
+        if ('[' in netloc || ']' in netloc) {
+            if (!hostPort.startsWith('[') || ']' !in hostPort) return false
+            return ipv6.matches(hostPort.substring(1, hostPort.indexOf(']')))
+        }
+        return hostPort.substringBefore(':').isNotEmpty()
+    }
 
     fun build(type: String, payload: JSONObject, id: String = UUID.randomUUID().toString()): String =
         JSONObject()
@@ -58,6 +106,11 @@ object Protocol {
 
     private fun JSONObject.keySet(): Set<String> = keys().asSequence().toSet()
 
+    private fun isInt(value: Any?, range: LongRange): Boolean =
+        (value is Int || value is Long) && (value as Number).toLong() in range
+
+    private fun transferRef(p: JSONObject) = p.keySet() == setOf("transfer_id") && isUuid(p.get("transfer_id"))
+
     private val payloadChecks: Map<String, (JSONObject) -> Boolean> = mapOf(
         "hello" to { p ->
             val caps = p.opt("capabilities") as? JSONArray
@@ -68,12 +121,49 @@ object Protocol {
         },
         "ping" to { p -> p.length() == 0 },
         "pong" to { p -> p.keySet() == setOf("re") && isUuid(p.get("re")) },
+        "ack" to { p -> p.keySet() == setOf("re") && isUuid(p.get("re")) },
         "error" to { p ->
             val keys = p.keySet()
             val code = p.opt("code") as? String
             "code" in keys && keys.all { it == "code" || it == "re" } &&
                 code != null && code.length in 1..64 &&
                 (!p.has("re") || isUuid(p.get("re")))
+        },
+        "device.status" to { p ->
+            p.keySet() == setOf("battery", "charging") &&
+                isInt(p.get("battery"), 0L..100L) &&
+                p.get("charging") is Boolean
+        },
+        "text.offer" to { p ->
+            val text = p.opt("text") as? String
+            p.keySet() == setOf("text") && text != null &&
+                text.length() in 1..MAX_TEXT_LENGTH && !text.hasLoneSurrogate()
+        },
+        "link.offer" to { p -> p.keySet() == setOf("url") && validUrl(p.get("url")) },
+        "transfer.offer" to { p ->
+            val type = p.opt("mime") as? String
+            val hash = p.opt("sha256") as? String
+            p.keySet() == setOf("transfer_id", "name", "size", "sha256", "mime") &&
+                isUuid(p.get("transfer_id")) &&
+                validFileName(p.get("name")) &&
+                isInt(p.get("size"), 0L..MAX_FILE_SIZE) &&
+                hash != null && sha256.matches(hash) &&
+                type != null && type.length <= 127 && mime.matches(type)
+        },
+        "transfer.accept" to ::transferRef,
+        "transfer.cancel" to ::transferRef,
+        "transfer.reject" to { p ->
+            p.keySet() == setOf("transfer_id", "reason") &&
+                isUuid(p.get("transfer_id")) &&
+                p.get("reason") in REJECT_REASONS
+        },
+        "transfer.result" to { p ->
+            val keys = p.keySet()
+            val ok = p.opt("ok")
+            keys.containsAll(setOf("transfer_id", "ok")) &&
+                keys.all { it in setOf("transfer_id", "ok", "code") } &&
+                isUuid(p.get("transfer_id")) && ok is Boolean &&
+                if (ok) "code" !in keys else p.opt("code") in RESULT_CODES
         },
     )
 }

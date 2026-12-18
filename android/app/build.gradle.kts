@@ -28,7 +28,9 @@ android {
 
     testOptions {
         unitTests.all {
-            it.systemProperty("duplex.fixtures", rootProject.file("../protocol/fixtures").absolutePath)
+            val fixtures = rootProject.file("../protocol/fixtures")
+            it.inputs.dir(fixtures)
+            it.systemProperty("duplex.fixtures", fixtures.absolutePath)
             System.getenv("DUPLEX_PAIR_URI")?.let { uri -> it.environment("DUPLEX_PAIR_URI", uri) }
         }
     }

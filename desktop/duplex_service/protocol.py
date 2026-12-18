@@ -1,11 +1,21 @@
 import json
+import re
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
 CAPABILITIES = ("ping",)
+MAX_TEXT_LENGTH = 16_000
+MAX_URL_LENGTH = 2048
+MAX_FILE_SIZE = 1 << 40
+REJECT_REASONS = frozenset({"declined", "too_large", "no_space", "expired", "busy"})
+RESULT_CODES = frozenset({"bad_hash", "bad_size", "io_error", "cancelled"})
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
 
 _ENVELOPE_KEYS = {"v", "type", "id", "payload"}
 
@@ -42,6 +52,97 @@ def valid_name(value: object) -> bool:
     )
 
 
+def _is_int(value: object, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def _utf8_length(value: str) -> int | None:
+    try:
+        return len(value.encode())
+    except UnicodeEncodeError:
+        return None
+
+
+def valid_file_name(value: object) -> bool:
+    if not isinstance(value, str) or value in (".", ".."):
+        return False
+    size = _utf8_length(value)
+    return size is not None and 0 < size <= 255 and not any(c in "/\\" or not c.isprintable() for c in value)
+
+
+def valid_url(value: object) -> bool:
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_URL_LENGTH:
+        return False
+    if any(c.isspace() or not c.isprintable() for c in value):
+        return False
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname)
+
+
+def _check_status(payload: dict) -> bool:
+    return (
+        payload.keys() == {"battery", "charging"}
+        and _is_int(payload["battery"], 0, 100)
+        and type(payload["charging"]) is bool
+    )
+
+
+def _check_text(payload: dict) -> bool:
+    text = payload.get("text")
+    return (
+        payload.keys() == {"text"}
+        and isinstance(text, str)
+        and 0 < len(text) <= MAX_TEXT_LENGTH
+        and _utf8_length(text) is not None
+    )
+
+
+def _check_link(payload: dict) -> bool:
+    return payload.keys() == {"url"} and valid_url(payload["url"])
+
+
+def _check_offer(payload: dict) -> bool:
+    mime = payload.get("mime")
+    sha = payload.get("sha256")
+    return (
+        payload.keys() == {"transfer_id", "name", "size", "sha256", "mime"}
+        and is_uuid(payload["transfer_id"])
+        and valid_file_name(payload["name"])
+        and _is_int(payload["size"], 0, MAX_FILE_SIZE)
+        and isinstance(sha, str)
+        and _SHA256.fullmatch(sha) is not None
+        and isinstance(mime, str)
+        and len(mime) <= 127
+        and _MIME.fullmatch(mime) is not None
+    )
+
+
+def _check_transfer_ref(payload: dict) -> bool:
+    return payload.keys() == {"transfer_id"} and is_uuid(payload["transfer_id"])
+
+
+def _check_reject(payload: dict) -> bool:
+    return (
+        payload.keys() == {"transfer_id", "reason"}
+        and is_uuid(payload["transfer_id"])
+        and payload["reason"] in REJECT_REASONS
+    )
+
+
+def _check_result(payload: dict) -> bool:
+    keys = payload.keys()
+    if not ({"transfer_id", "ok"} <= keys <= {"transfer_id", "ok", "code"}):
+        return False
+    if not is_uuid(payload["transfer_id"]) or type(payload["ok"]) is not bool:
+        return False
+    if payload["ok"]:
+        return "code" not in keys
+    return payload.get("code") in RESULT_CODES
+
+
 def _check_hello(payload: dict) -> bool:
     caps = payload.get("capabilities")
     return (
@@ -70,7 +171,16 @@ _PAYLOAD_CHECKS = {
     "hello": _check_hello,
     "ping": lambda p: p == {},
     "pong": _check_reply,
+    "ack": _check_reply,
     "error": _check_error,
+    "device.status": _check_status,
+    "text.offer": _check_text,
+    "link.offer": _check_link,
+    "transfer.offer": _check_offer,
+    "transfer.accept": _check_transfer_ref,
+    "transfer.reject": _check_reject,
+    "transfer.cancel": _check_transfer_ref,
+    "transfer.result": _check_result,
 }
 
 
