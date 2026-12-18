@@ -1,49 +1,12 @@
-import asyncio
-import contextlib
-
 import aiohttp
 import pytest
+from helpers import Approver, info_for, run, running
 from yarl import URL
 
 from duplex_service import client, protocol
-from duplex_service.identity import load_or_create
+from duplex_service.hub import WS_CLOSE_REVOKED
 from duplex_service.pairing import PairingInfo, b64encode
-from duplex_service.server import WS_CLOSE_REVOKED, DuplexServer, bind, start
 from duplex_service.store import DeviceStore
-
-
-class Approver:
-    def __init__(self, answer=True):
-        self.answer = answer
-        self.calls = []
-
-    async def __call__(self, name, address):
-        self.calls.append(name)
-        return self.answer
-
-
-@contextlib.asynccontextmanager
-async def running(tmp_path, approver=None, label="a"):
-    identity = load_or_create(tmp_path / label / "identity")
-    store = DeviceStore(tmp_path / label / "devices.db")
-    server = DuplexServer(identity, store, approver or Approver(), "Desktop")
-    sock = bind("127.0.0.1", 0)
-    port = sock.getsockname()[1]
-    runner = await start(server, sock)
-    try:
-        yield server, port
-    finally:
-        await runner.cleanup()
-        store.close()
-
-
-def info_for(server, port, secret=None):
-    window = server.open_pairing()
-    return PairingInfo("127.0.0.1", port, server.identity.fingerprint, secret or window.secret, "Desktop")
-
-
-def run(coro):
-    return asyncio.run(coro)
 
 
 def test_pair_then_ping(tmp_path):

@@ -1,0 +1,65 @@
+import asyncio
+import contextlib
+
+import aiohttp
+from yarl import URL
+
+from duplex_service import client, protocol
+from duplex_service.hub import Hub
+from duplex_service.identity import load_or_create
+from duplex_service.pairing import PairingInfo
+from duplex_service.server import DuplexServer, bind, start
+from duplex_service.store import DeviceStore
+
+
+class Approver:
+    def __init__(self, answer=True):
+        self.answer = answer
+        self.calls = []
+
+    async def __call__(self, name, address):
+        self.calls.append(name)
+        return self.answer
+
+
+@contextlib.asynccontextmanager
+async def running(tmp_path, approver=None, label="a"):
+    identity = load_or_create(tmp_path / label / "identity")
+    store = DeviceStore(tmp_path / label / "devices.db")
+    server = DuplexServer(identity, Hub(store, "Desktop"), approver or Approver())
+    sock = bind("127.0.0.1", 0)
+    port = sock.getsockname()[1]
+    runner = await start(server, sock)
+    try:
+        yield server, port
+    finally:
+        await runner.cleanup()
+        store.close()
+
+
+def info_for(server, port, secret=None):
+    window = server.open_pairing()
+    return PairingInfo("127.0.0.1", port, server.identity.fingerprint, secret or window.secret, "Desktop")
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+@contextlib.asynccontextmanager
+async def connected(port, cred):
+    url = URL.build(scheme="https", host="127.0.0.1", port=port, path="/v1/events")
+    headers = {"Authorization": f"Bearer {cred.device_id}.{cred.token}"}
+    async with aiohttp.ClientSession() as session:
+        async with session.ws_connect(url, headers=headers, ssl=aiohttp.Fingerprint(cred.fingerprint)) as ws:
+            yield ws
+
+
+async def receive(ws, timeout=2):
+    msg = await asyncio.wait_for(ws.receive(), timeout)
+    assert msg.type == aiohttp.WSMsgType.TEXT, msg
+    return protocol.parse(msg.data)
+
+
+async def paired(server, port, name="Pixel"):
+    return await client.pair(info_for(server, port), name)

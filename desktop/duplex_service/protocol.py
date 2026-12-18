@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping",)
+CAPABILITIES = ("ping", "status", "text", "link")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40

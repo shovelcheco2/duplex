@@ -1,0 +1,193 @@
+import asyncio
+
+import aiohttp
+import pytest
+from helpers import connected, paired, receive, run, running
+from yarl import URL
+
+from duplex_service import protocol
+from duplex_service.hub import WS_CLOSE_REPLACED, WS_CLOSE_REVOKED, NotConnected
+from duplex_service.store import DeviceStore
+
+
+class Events:
+    def __init__(self, hub):
+        self.items = []
+        hub.subscribe(lambda event, data: self.items.append((event, data)))
+
+    def of(self, event):
+        return [data for name, data in self.items if name == event]
+
+
+async def settle():
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+
+
+def test_presence_and_status(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            events = Events(server.hub)
+            assert not server.hub.is_connected(cred.device_id)
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                assert (await receive(ws)).type == "hello"
+                await ws.send_str(protocol.build("device.status", {"battery": 42, "charging": True}))
+                await ws.send_str(protocol.build("ping", {}))
+                await receive(ws)
+                assert server.hub.is_connected(cred.device_id)
+                device = server.store.get(cred.device_id)
+                assert (device.battery, device.charging) == (42, True) and device.status_at
+            await settle()
+            assert not server.hub.is_connected(cred.device_id)
+            assert len(events.of("devices-changed")) >= 3
+
+    run(scenario())
+
+
+def test_text_from_phone_is_stored_once_and_acked_each_time(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            events = Events(server.hub)
+            offer = protocol.build("text.offer", {"text": "olá\nmundo"})
+            msg_id = protocol.parse(offer).id
+            async with connected(port, cred) as ws:
+                for _ in range(2):
+                    await ws.send_str(offer)
+                    ack = await receive(ws)
+                    assert ack.type == "ack" and ack.payload["re"] == msg_id
+            [item] = server.store.activity()
+            assert (item.direction, item.kind, item.content) == ("in", "text", "olá\nmundo")
+            assert len(events.of("activity-added")) == 1
+
+    run(scenario())
+
+
+def test_link_to_phone_is_resent_until_acked(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                await receive(ws)
+                item = await server.hub.send_link(cred.device_id, "https://example.org/a")
+                offer = await receive(ws)
+                assert offer.type == "link.offer" and offer.id == item.id
+            await settle()
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                assert (await receive(ws)).type == "hello"
+                again = await receive(ws)
+                assert again.id == item.id
+                await ws.send_str(protocol.build("ack", {"re": item.id}))
+                await ws.send_str(protocol.build("ping", {}))
+                await receive(ws)
+            assert server.store.activity()[0].delivered
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                await receive(ws)
+                await ws.send_str(protocol.build("ping", {}))
+                assert (await receive(ws)).type == "pong"
+
+    run(scenario())
+
+
+def test_send_requires_connection_and_valid_content(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            with pytest.raises(NotConnected):
+                await server.hub.send_text(cred.device_id, "oi")
+            async with connected(port, cred):
+                await settle()
+                with pytest.raises(protocol.ProtocolError):
+                    await server.hub.send_link(cred.device_id, "javascript:alert(1)")
+                with pytest.raises(protocol.ProtocolError):
+                    await server.hub.send_text(cred.device_id, "")
+            assert server.store.activity() == []
+
+    run(scenario())
+
+
+def test_new_connection_replaces_old(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            async with connected(port, cred) as first:
+                await settle()
+                async with connected(port, cred) as second:
+                    msg = await asyncio.wait_for(first.receive(), 2)
+                    assert msg.type == aiohttp.WSMsgType.CLOSE and msg.data == WS_CLOSE_REPLACED
+                    await second.send_str(protocol.build("ping", {}))
+                    assert (await receive(second)).type == "pong"
+                    assert server.hub.is_connected(cred.device_id)
+
+    run(scenario())
+
+
+def test_hub_revoke_closes_session(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            async with connected(port, cred) as ws:
+                await settle()
+                assert await server.hub.revoke(cred.device_id)
+                msg = await asyncio.wait_for(ws.receive(), 2)
+                assert msg.type == aiohttp.WSMsgType.CLOSE and msg.data == WS_CLOSE_REVOKED
+            assert server.store.list() == []
+
+    run(scenario())
+
+
+def test_phone_unpairs_itself(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            other = await paired(server, port, "Tablet")
+            url = URL.build(scheme="https", host="127.0.0.1", port=port, path="/v1/device")
+            pin = aiohttp.Fingerprint(cred.fingerprint)
+            async with aiohttp.ClientSession() as session:
+                async with session.delete(url, ssl=pin) as resp:
+                    assert resp.status == 401
+                headers = {"Authorization": f"Bearer {cred.device_id}.{cred.token}"}
+                async with session.delete(url, headers=headers, ssl=pin) as resp:
+                    assert resp.status == 204
+                async with session.delete(url, headers=headers, ssl=pin) as resp:
+                    assert resp.status == 401
+            assert [d.id for d in server.store.list()] == [other.device_id]
+
+    run(scenario())
+
+
+def test_store_migrates_e0_database(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "devices.db"
+    db = sqlite3.connect(path)
+    db.execute(
+        "CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash BLOB NOT NULL,"
+        "paired_at TEXT NOT NULL, last_seen TEXT)"
+    )
+    db.execute("INSERT INTO devices VALUES ('d', 'Pixel', x'00', '2026-12-18T00:00:00+00:00', NULL)")
+    db.commit()
+    db.close()
+    store = DeviceStore(path)
+    [device] = store.list()
+    assert device.name == "Pixel" and device.battery is None
+    store.close()
+    assert DeviceStore(path).list() == [device]
+
+
+def test_revoke_deletes_history(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("text.offer", {"text": "segredo"}))
+                await receive(ws)
+            await server.hub.revoke(cred.device_id)
+            assert server.store.activity() == []
+
+    run(scenario())

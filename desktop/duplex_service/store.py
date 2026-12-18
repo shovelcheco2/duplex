@@ -15,9 +15,23 @@ class Device:
     name: str
     paired_at: str
     last_seen: str | None
+    battery: int | None = None
+    charging: bool | None = None
+    status_at: str | None = None
 
 
-def _now() -> str:
+@dataclass(frozen=True)
+class Activity:
+    id: str
+    device_id: str
+    direction: str
+    kind: str
+    content: str
+    at: str
+    delivered: bool
+
+
+def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
@@ -25,17 +39,48 @@ def _hash(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
+_MIGRATIONS = (
+    "CREATE TABLE IF NOT EXISTS devices ("
+    "id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash BLOB NOT NULL,"
+    "paired_at TEXT NOT NULL, last_seen TEXT)",
+    "ALTER TABLE devices ADD COLUMN battery INTEGER;"
+    "ALTER TABLE devices ADD COLUMN charging INTEGER;"
+    "ALTER TABLE devices ADD COLUMN status_at TEXT;"
+    "CREATE TABLE activity ("
+    "id TEXT NOT NULL, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,"
+    "direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),"
+    "kind TEXT NOT NULL CHECK (kind IN ('text', 'link')),"
+    "content TEXT NOT NULL, at TEXT NOT NULL, delivered INTEGER NOT NULL,"
+    "PRIMARY KEY (device_id, id));"
+    "CREATE INDEX activity_at ON activity(at);",
+)
+
+_DEVICE_COLUMNS = "id, name, paired_at, last_seen, battery, charging, status_at"
+_ACTIVITY_COLUMNS = "id, device_id, direction, kind, content, at, delivered"
+
+
+def _device(row) -> Device:
+    *head, battery, charging, status_at = row
+    return Device(*head, battery, None if charging is None else bool(charging), status_at)
+
+
+def _activity(row) -> Activity:
+    *head, delivered = row
+    return Activity(*head, bool(delivered))
+
+
 class DeviceStore:
     def __init__(self, path: Path):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
         self._db = sqlite3.connect(path)
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS devices ("
-            "id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash BLOB NOT NULL,"
-            "paired_at TEXT NOT NULL, last_seen TEXT)"
-        )
-        self._db.commit()
+        self._db.execute("PRAGMA foreign_keys = ON")
+        self._migrate()
+
+    def _migrate(self) -> None:
+        version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        for number, script in enumerate(_MIGRATIONS[version:], start=version + 1):
+            self._db.executescript(f"BEGIN; {script}; PRAGMA user_version = {number}; COMMIT;")
 
     def add(self, name: str) -> tuple[str, str]:
         device_id = str(uuid.uuid4())
@@ -43,33 +88,71 @@ class DeviceStore:
         with self._db:
             self._db.execute(
                 "INSERT INTO devices (id, name, token_hash, paired_at) VALUES (?, ?, ?, ?)",
-                (device_id, name, _hash(token), _now()),
+                (device_id, name, _hash(token), now()),
             )
         return device_id, token
 
     def authenticate(self, device_id: str, token: str) -> Device | None:
-        row = self._db.execute(
-            "SELECT token_hash, name, paired_at, last_seen FROM devices WHERE id = ?",
-            (device_id,),
-        ).fetchone()
+        row = self._db.execute("SELECT token_hash FROM devices WHERE id = ?", (device_id,)).fetchone()
         if row is None or not hmac.compare_digest(row[0], _hash(token)):
             return None
-        return Device(device_id, row[1], row[2], row[3])
+        return self.get(device_id)
+
+    def get(self, device_id: str) -> Device | None:
+        row = self._db.execute(f"SELECT {_DEVICE_COLUMNS} FROM devices WHERE id = ?", (device_id,)).fetchone()
+        return None if row is None else _device(row)
 
     def exists(self, device_id: str) -> bool:
         return self._db.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone() is not None
 
     def touch(self, device_id: str) -> None:
         with self._db:
-            self._db.execute("UPDATE devices SET last_seen = ? WHERE id = ?", (_now(), device_id))
+            self._db.execute("UPDATE devices SET last_seen = ? WHERE id = ?", (now(), device_id))
+
+    def set_status(self, device_id: str, battery: int, charging: bool) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE devices SET battery = ?, charging = ?, status_at = ? WHERE id = ?",
+                (battery, int(charging), now(), device_id),
+            )
 
     def list(self) -> list[Device]:
-        rows = self._db.execute("SELECT id, name, paired_at, last_seen FROM devices ORDER BY paired_at")
-        return [Device(*row) for row in rows]
+        rows = self._db.execute(f"SELECT {_DEVICE_COLUMNS} FROM devices ORDER BY paired_at")
+        return [_device(row) for row in rows]
 
     def remove(self, device_id: str) -> bool:
         with self._db:
             return self._db.execute("DELETE FROM devices WHERE id = ?", (device_id,)).rowcount > 0
+
+    def add_activity(self, item: Activity) -> bool:
+        """Returns False when this message id was already recorded for the device."""
+        with self._db:
+            cur = self._db.execute(
+                f"INSERT OR IGNORE INTO activity ({_ACTIVITY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (item.id, item.device_id, item.direction, item.kind, item.content, item.at, int(item.delivered)),
+            )
+        return cur.rowcount > 0
+
+    def mark_delivered(self, device_id: str, activity_id: str) -> Activity | None:
+        with self._db:
+            cur = self._db.execute(
+                "UPDATE activity SET delivered = 1 WHERE device_id = ? AND id = ? AND delivered = 0",
+                (device_id, activity_id),
+            )
+        if cur.rowcount == 0:
+            return None
+        row = self._db.execute(
+            f"SELECT {_ACTIVITY_COLUMNS} FROM activity WHERE device_id = ? AND id = ?", (device_id, activity_id)
+        ).fetchone()
+        return _activity(row)
+
+    def activity(self, limit: int = 200) -> list[Activity]:
+        rows = self._db.execute(f"SELECT {_ACTIVITY_COLUMNS} FROM activity ORDER BY at DESC, rowid DESC LIMIT ?", (limit,))
+        return [_activity(row) for row in rows]
+
+    def clear_activity(self) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM activity")
 
     def close(self) -> None:
         self._db.close()

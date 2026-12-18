@@ -3,12 +3,13 @@ import logging
 import socket
 from collections.abc import Awaitable, Callable
 
-from aiohttp import WSCloseCode, WSMsgType, web
+from aiohttp import web
 
 from . import protocol
+from .hub import Hub
 from .identity import Identity
 from .pairing import PAIRING_TTL, PairingError, PairingWindow
-from .store import Device, DeviceStore
+from .store import Device
 
 log = logging.getLogger("duplex")
 
@@ -16,7 +17,6 @@ Approver = Callable[[str, str], Awaitable[bool]]
 
 MAX_PAIR_BODY = 4096
 APPROVAL_TIMEOUT = 90.0
-WS_CLOSE_REVOKED = 4401
 
 
 def _error(status: int, code: str) -> web.Response:
@@ -24,10 +24,10 @@ def _error(status: int, code: str) -> web.Response:
 
 
 class DuplexServer:
-    def __init__(self, identity: Identity, store: DeviceStore, approver: Approver, name: str):
+    def __init__(self, identity: Identity, hub: Hub, approver: Approver):
         self.identity = identity
-        self.store = store
-        self.name = name
+        self.hub = hub
+        self.store = hub.store
         self._approver = approver
         self._pairing: PairingWindow | None = None
 
@@ -39,6 +39,7 @@ class DuplexServer:
         app = web.Application(client_max_size=MAX_PAIR_BODY)
         app.router.add_post("/v1/pair", self._pair)
         app.router.add_get("/v1/events", self._events)
+        app.router.add_delete("/v1/device", self._unpair)
         return app
 
     async def _pair(self, request: web.Request) -> web.Response:
@@ -74,7 +75,7 @@ class DuplexServer:
         device_id, token = self.store.add(name)
         log.info("dispositivo %r pareado como %s", name, device_id)
         return web.json_response(
-            {"v": protocol.VERSION, "device_id": device_id, "token": token, "server_name": self.name}
+            {"v": protocol.VERSION, "device_id": device_id, "token": token, "server_name": self.hub.name}
         )
 
     def _authenticate(self, request: web.Request) -> Device | None:
@@ -90,34 +91,15 @@ class DuplexServer:
             return _error(401, "unauthorized")
         ws = web.WebSocketResponse(max_msg_size=protocol.MAX_MESSAGE_BYTES, heartbeat=30)
         await ws.prepare(request)
-        self.store.touch(device.id)
-        log.info("%r conectado", device.name)
-        async for msg in ws:
-            # Revocation may happen from another process (the CLI), so it is
-            # re-checked per message instead of relying on in-memory state.
-            if not self.store.exists(device.id):
-                await ws.close(code=WS_CLOSE_REVOKED, message=b"revoked")
-                break
-            if msg.type == WSMsgType.TEXT:
-                await self._handle(ws, msg.data)
-            elif msg.type == WSMsgType.BINARY:
-                await ws.send_str(protocol.build("error", {"code": "bad_message"}))
-        log.info("%r desconectado", device.name)
+        await self.hub.attach(device, ws)
         return ws
 
-    async def _handle(self, ws: web.WebSocketResponse, raw: str) -> None:
-        try:
-            msg = protocol.parse(raw)
-        except protocol.ProtocolError as e:
-            payload = {"code": e.code} | ({"re": e.message_id} if e.message_id else {})
-            await ws.send_str(protocol.build("error", payload))
-            return
-        if msg.type == "hello":
-            await ws.send_str(
-                protocol.build("hello", {"name": self.name, "capabilities": list(protocol.CAPABILITIES)})
-            )
-        elif msg.type == "ping":
-            await ws.send_str(protocol.build("pong", {"re": msg.id}))
+    async def _unpair(self, request: web.Request) -> web.Response:
+        device = self._authenticate(request)
+        if device is None:
+            return _error(401, "unauthorized")
+        await self.hub.revoke(device.id)
+        return web.Response(status=204)
 
 
 async def start(server: DuplexServer, sock: socket.socket) -> web.AppRunner:

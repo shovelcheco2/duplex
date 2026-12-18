@@ -10,6 +10,7 @@ from pathlib import Path
 import qrcode
 
 from . import client
+from .hub import Hub
 from .identity import load_or_create
 from .pairing import PairingInfo, build_uri, parse_uri
 from .server import DuplexServer, bind, start
@@ -57,7 +58,7 @@ async def _serve(args) -> None:
     identity = load_or_create(root / "identity")
     store = DeviceStore(root / "devices.db")
     name = args.name or socket.gethostname()
-    server = DuplexServer(identity, store, await stdin_approver(), name)
+    server = DuplexServer(identity, Hub(store, name), await stdin_approver())
     sock = bind(host, args.port)
     port = sock.getsockname()[1]
     runner = await start(server, sock)
