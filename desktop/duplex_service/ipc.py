@@ -11,8 +11,8 @@ from .store import Activity, Transfer
 
 log = logging.getLogger("duplex")
 
-BUS_NAME = "io.github.shovelcheco2.Duplex"
-OBJECT_PATH = "/io/github/shovelcheco2/Duplex"
+BUS_NAME = "io.github.shovelcheco2.Duplex.Service"
+OBJECT_PATH = "/io/github/shovelcheco2/Duplex/Service"
 INTERFACE = "io.github.shovelcheco2.Duplex1"
 ERROR_PREFIX = "io.github.shovelcheco2.Duplex.Error."
 
