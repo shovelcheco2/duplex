@@ -36,6 +36,9 @@ class DuplexServer:
         self._pairing = PairingWindow(ttl)
         return self._pairing
 
+    def close_pairing(self) -> None:
+        self._pairing = None
+
     def app(self) -> web.Application:
         app = web.Application(client_max_size=MAX_PAIR_BODY)
         app.router.add_post("/v1/pair", self._pair)

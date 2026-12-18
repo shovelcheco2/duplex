@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=io.github.shovelcheco2.Duplex
+Exec=@BINDIR@/duplex-service serve
+SystemdService=duplex.service

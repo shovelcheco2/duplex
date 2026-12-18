@@ -1,0 +1,22 @@
+[Unit]
+Description=Duplex: conexão com o celular pela rede local
+After=graphical-session.target network-online.target
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=io.github.shovelcheco2.Duplex
+ExecStart=@BINDIR@/duplex-service serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=graphical-session.target

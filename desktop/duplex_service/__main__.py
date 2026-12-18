@@ -1,22 +1,18 @@
 import argparse
 import asyncio
-import ipaddress
 import logging
 import os
+import signal
 import socket
 import sys
 from pathlib import Path
 
-import qrcode
+from gi.events import GLibEventLoop
+from gi.repository import Gio, GLib
 
-from . import client
-from .hub import Hub
-from .identity import load_or_create
-from .pairing import PairingInfo, build_uri, parse_uri
-from .server import DuplexServer, bind, start
-from .store import DeviceStore
-
-DEFAULT_PORT = 41730
+from . import client, ipc
+from .pairing import parse_uri
+from .service import DEFAULT_PORT, Service
 
 
 def data_dir() -> Path:
@@ -24,73 +20,141 @@ def data_dir() -> Path:
     return Path(base) / "duplex"
 
 
-def lan_address() -> str | None:
-    # Connecting a UDP socket sends nothing; it only asks the kernel which
-    # local address the default route would use.
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            s.connect(("192.0.2.1", 9))
-        except OSError:
-            return None
-        return s.getsockname()[0]
-
-
-async def stdin_approver():
-    loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader()
-    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
-
-    async def approve(name: str, address: str) -> bool:
-        print(f"\nAceitar o dispositivo {name!r} ({address})? [s/N] ", end="", flush=True)
-        answer = (await reader.readline()).decode().strip().lower()
-        return answer in ("s", "sim")
-
-    return approve
+def glib_runner() -> asyncio.Runner:
+    return asyncio.Runner(loop_factory=lambda: GLibEventLoop(GLib.MainContext.default()))
 
 
 async def _serve(args) -> None:
-    host = args.host or lan_address()
-    if host is None:
-        sys.exit("Não achei o IP da rede local. Informe com --host.")
-    if ipaddress.ip_address(host).is_unspecified:
-        sys.exit("Escolha o IP de uma interface (não 0.0.0.0 ou ::).")
-    root = data_dir()
-    identity = load_or_create(root / "identity")
-    store = DeviceStore(root / "devices.db")
-    name = args.name or socket.gethostname()
-    server = DuplexServer(identity, Hub(store, name), await stdin_approver())
-    sock = bind(host, args.port)
-    port = sock.getsockname()[1]
-    runner = await start(server, sock)
-    print(f"Duplex ouvindo em {host}:{port}. Ctrl+C para sair.")
-    if args.pair:
-        window = server.open_pairing()
-        uri = build_uri(PairingInfo(host, port, identity.fingerprint, window.secret, name))
-        qr = qrcode.QRCode(border=2)
-        qr.add_data(uri)
-        qr.print_ascii(invert=True)
-        print(f"Escaneie no celular em até 2 minutos, ou cole o código:\n{uri}")
+    service = Service(data_dir(), args.name or socket.gethostname(), args.host, args.port)
+    await service.start()
     try:
-        await asyncio.Event().wait()
+        exported = await ipc.export(service)
+    except ipc.IpcError as e:
+        await service.stop()
+        sys.exit(str(e))
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    print("Duplex rodando. Ctrl+C para sair.", flush=True)
+    try:
+        await stop.wait()
     finally:
-        await runner.cleanup()
-        store.close()
+        exported.close()
+        await service.stop()
 
 
-def _devices(_args) -> None:
-    store = DeviceStore(data_dir() / "devices.db")
-    devices = store.list()
+def _bus() -> Gio.DBusProxy:
+    try:
+        proxy = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None,
+            ipc.BUS_NAME, ipc.OBJECT_PATH, ipc.INTERFACE, None,
+        )
+    except GLib.Error as e:
+        sys.exit(f"Erro: sem barramento de sessão ({e.message})")
+    if proxy.get_name_owner() is None:
+        sys.exit("O serviço do Duplex não está rodando. Inicie com: duplex_service serve")
+    return proxy
+
+
+def _call(proxy: Gio.DBusProxy, method: str, signature: str | None = None, *args, timeout: int = 30_000):
+    params = GLib.Variant(f"({signature})", args) if signature else None
+    try:
+        result = proxy.call_sync(method, params, Gio.DBusCallFlags.NONE, timeout, None)
+    except GLib.Error as e:
+        remote = Gio.DBusError.get_remote_error(e)
+        message = e.message.removeprefix(f"GDBus.Error:{remote}: ") if remote else e.message
+        sys.exit(f"Erro: {message}")
+    return result.unpack() if result is not None else ()
+
+
+def _status(_args) -> None:
+    proxy = _bus()
+    (state,) = _call(proxy, "GetState")
+    if state.get("paused"):
+        print(f"{state['name']}: pausado")
+    elif state.get("listening"):
+        print(f"{state['name']}: ouvindo em {state['host']}:{state['port']}")
+    else:
+        print(f"{state['name']}: sem rede local")
+    print(f"Downloads: {state['download_dir']}")
+    (devices,) = _call(proxy, "ListDevices")
     if not devices:
         print("Nenhum dispositivo pareado.")
     for d in devices:
-        print(f"{d.id}  {d.name}  pareado {d.paired_at}  visto {d.last_seen or 'nunca'}")
+        presence = "conectado" if d["connected"] else f"visto {d.get('last_seen', 'nunca')}"
+        battery = f", bateria {d['battery']}%" if "battery" in d else ""
+        print(f"{d['id']}  {d['name']}  {presence}{battery}")
+
+
+def _pair(_args) -> None:
+    import qrcode
+
+    proxy = _bus()
+    (uri,) = _call(proxy, "StartPairing")
+    qr = qrcode.QRCode(border=2)
+    qr.add_data(uri)
+    qr.print_ascii(invert=True)
+    print(f"Escaneie no celular em até 2 minutos, ou cole o código:\n{uri}", flush=True)
+
+    loop = GLib.MainLoop()
+    outcome = {"done": False}
+
+    def on_signal(_proxy, _sender, name, params):
+        values = params.unpack()
+        if name == "PairingRequested":
+            request_id, device, address = values
+            answer = input(f"\nAceitar o dispositivo {device!r} ({address})? [s/N] ").strip().lower()
+            _call(proxy, "AnswerPairing", "sb", request_id, answer in ("s", "sim"))
+        elif name == "PairingFinished":
+            outcome["done"] = True
+            print("Pareado." if values[1] else "Pareamento recusado.")
+            loop.quit()
+
+    def check_window():
+        (state,) = _call(proxy, "GetState")
+        if state.get("pairing_remaining", 0) == 0 and not outcome["done"]:
+            print("A janela de pareamento fechou.")
+            loop.quit()
+            return False
+        return True
+
+    proxy.connect("g-signal", on_signal)
+    GLib.timeout_add_seconds(2, check_window)
+    try:
+        loop.run()
+    except KeyboardInterrupt:
+        _call(proxy, "CancelPairing")
 
 
 def _revoke(args) -> None:
-    store = DeviceStore(data_dir() / "devices.db")
-    if not store.remove(args.device_id):
-        sys.exit("Dispositivo não encontrado.")
+    _call(_bus(), "Revoke", "s", args.device_id)
     print("Pareamento removido.")
+
+
+def _send_text(args) -> None:
+    _call(_bus(), "SendText", "ss", args.device_id, args.text)
+
+
+def _send_link(args) -> None:
+    _call(_bus(), "SendLink", "ss", args.device_id, args.url)
+
+
+def _send_file(args) -> None:
+    path = str(Path(args.path).resolve())
+    (transfer_id,) = _call(_bus(), "SendFile", "ss", args.device_id, path, timeout=600_000)
+    print(f"Oferta enviada ({transfer_id}). Aceite no celular.")
+
+
+def _transfers(_args) -> None:
+    (items,) = _call(_bus(), "ListTransfers")
+    for t in items:
+        arrow = "→" if t["direction"] == "out" else "←"
+        print(f"{t['id']}  {arrow} {t['name']}  {t['transferred']}/{t['size']}  {t['state']}")
+
+
+def _transfer_action(method: str):
+    return lambda args: _call(_bus(), method, "s", args.transfer_id)
 
 
 def _client_state(args) -> Path:
@@ -119,18 +183,37 @@ def main() -> None:
     sub = parser.add_subparsers(required=True)
 
     p = sub.add_parser("serve", help="inicia o serviço")
-    p.add_argument("--host", help="IP da interface de rede local (padrão: detectado)")
+    p.add_argument("--host", help="IP da interface de rede local (padrão: detectado e acompanhado)")
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
     p.add_argument("--name", help="nome mostrado no celular")
-    p.add_argument("--pair", action="store_true", help="abre janela de pareamento com QR")
-    p.set_defaults(run=lambda a: asyncio.run(_serve(a)))
+    p.set_defaults(run=lambda a: glib_runner().run(_serve(a)))
 
-    p = sub.add_parser("devices", help="lista dispositivos pareados")
-    p.set_defaults(run=_devices)
+    sub.add_parser("status", help="estado do serviço e dispositivos").set_defaults(run=_status)
+    sub.add_parser("pair", help="abre o pareamento e mostra o QR").set_defaults(run=_pair)
+    sub.add_parser("transfers", help="lista transferências").set_defaults(run=_transfers)
 
     p = sub.add_parser("revoke", help="remove um pareamento")
     p.add_argument("device_id")
     p.set_defaults(run=_revoke)
+
+    for name, func, field in (
+        ("send-text", _send_text, "text"),
+        ("send-link", _send_link, "url"),
+        ("send-file", _send_file, "path"),
+    ):
+        p = sub.add_parser(name, help=f"envia {field} ao celular")
+        p.add_argument("device_id")
+        p.add_argument(field)
+        p.set_defaults(run=func)
+
+    for name, method, verb in (
+        ("accept", "AcceptTransfer", "aceita"),
+        ("reject", "RejectTransfer", "recusa"),
+        ("cancel", "CancelTransfer", "cancela"),
+    ):
+        p = sub.add_parser(name, help=f"{verb} uma transferência")
+        p.add_argument("transfer_id")
+        p.set_defaults(run=_transfer_action(method))
 
     for cmd, func, extra in (("client-pair", _client_pair, True), ("client-ping", _client_ping, False)):
         p = sub.add_parser(cmd, help="cliente de referência, para testar sem o celular")

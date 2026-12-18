@@ -13,6 +13,7 @@ log = logging.getLogger("duplex")
 
 WS_CLOSE_REVOKED = 4401
 WS_CLOSE_REPLACED = 4409
+WS_CLOSE_GOING_AWAY = 1001
 
 Listener = Callable[[str, object], None]
 
@@ -45,7 +46,7 @@ class Hub:
         # Offers sent but not yet acknowledged, re-sent when the device says hello again.
         self._outbox: dict[str, dict[str, str]] = {}
         self._listeners: list[Listener] = []
-        self.transfers = Transfers(store, self._deliver, self._emit, self.download_dir)
+        self.transfers = Transfers(store, self._deliver, self.emit, self.download_dir)
 
     def download_dir(self) -> Path:
         configured = self.store.setting("download_dir")
@@ -55,12 +56,15 @@ class Hub:
         if not path.is_absolute() or not path.is_dir():
             raise NotADirectoryError(str(path))
         self.store.set_setting("download_dir", str(path))
-        self._emit("settings-changed")
+        self.emit("settings-changed")
 
     def subscribe(self, listener: Listener) -> None:
         self._listeners.append(listener)
 
-    def _emit(self, event: str, data: object = None) -> None:
+    def unsubscribe(self, listener: Listener) -> None:
+        self._listeners.remove(listener)
+
+    def emit(self, event: str, data: object = None) -> None:
         for listener in self._listeners:
             try:
                 listener(event, data)
@@ -82,8 +86,19 @@ class Hub:
             await ws.close(code=WS_CLOSE_REVOKED, message=b"revoked")
         if removed:
             log.info("pareamento %s removido", device_id)
-            self._emit("devices-changed")
+            self.emit("devices-changed")
         return removed
+
+    def clear_history(self) -> None:
+        self.store.clear_activity()
+        self.transfers.clear_finished()
+        self.emit("activity-changed")
+        self.emit("transfer-changed")
+
+    async def disconnect(self, device_id: str) -> None:
+        ws = self._sessions.get(device_id)
+        if ws is not None:
+            await ws.close(code=WS_CLOSE_GOING_AWAY, message=b"paused")
 
     async def attach(self, device: Device, ws: web.WebSocketResponse) -> None:
         previous = self._sessions.get(device.id)
@@ -92,7 +107,7 @@ class Hub:
             await previous.close(code=WS_CLOSE_REPLACED, message=b"replaced")
         self.store.touch(device.id)
         log.info("%r conectado", device.name)
-        self._emit("devices-changed")
+        self.emit("devices-changed")
         try:
             async for msg in ws:
                 # Revocation from another process only shows up in the database.
@@ -108,7 +123,7 @@ class Hub:
             if self._sessions.get(device.id) is ws:
                 del self._sessions[device.id]
                 self.store.touch(device.id)
-                self._emit("devices-changed")
+                self.emit("devices-changed")
 
     async def _handle(self, device: Device, ws: web.WebSocketResponse, raw: str) -> None:
         try:
@@ -130,14 +145,14 @@ class Hub:
                 self._acknowledged(device.id, msg.payload["re"])
             case "device.status":
                 self.store.set_status(device.id, msg.payload["battery"], msg.payload["charging"])
-                self._emit("devices-changed")
+                self.emit("devices-changed")
             case "text.offer" | "link.offer":
                 kind = msg.type.removesuffix(".offer")
                 content = msg.payload["text" if kind == "text" else "url"]
                 item = Activity(msg.id, device.id, "in", kind, content, now(), True)
                 if self.store.add_activity(item):
                     log.info("%s recebido de %r", kind, device.name)
-                    self._emit("activity-added", item)
+                    self.emit("activity-added", item)
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
             case "transfer.offer":
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
@@ -151,7 +166,7 @@ class Hub:
         self._outbox.get(device_id, {}).pop(message_id, None)
         item = self.store.mark_delivered(device_id, message_id)
         if item is not None:
-            self._emit("activity-changed", item)
+            self.emit("activity-changed", item)
 
     async def send_text(self, device_id: str, text: str) -> Activity:
         return await self._offer(device_id, "text", text, {"text": text})
@@ -183,6 +198,6 @@ class Hub:
         msg = protocol.parse(raw)
         item = Activity(msg.id, device_id, "out", kind, content, now(), False)
         self.store.add_activity(item)
-        self._emit("activity-added", item)
+        self.emit("activity-added", item)
         await self._queue(device_id, raw)
         return item

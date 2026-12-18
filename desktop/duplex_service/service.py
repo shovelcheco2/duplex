@@ -1,0 +1,161 @@
+import asyncio
+import ipaddress
+import logging
+import socket
+import uuid
+from pathlib import Path
+
+from aiohttp import web
+
+from .hub import Hub
+from .identity import load_or_create
+from .pairing import PairingInfo, PairingWindow, build_uri
+from .server import DuplexServer, bind
+from .store import DeviceStore
+
+log = logging.getLogger("duplex")
+
+DEFAULT_PORT = 41730
+NETWORK_CHECK_INTERVAL = 5.0
+
+
+def lan_address() -> str | None:
+    # Connecting a UDP socket sends nothing; it only asks the kernel which
+    # local address the default route would use.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+        except OSError:
+            return None
+        return s.getsockname()[0]
+
+
+class NotListening(Exception):
+    pass
+
+
+class Service:
+    def __init__(self, root: Path, name: str, host: str | None = None, port: int = DEFAULT_PORT):
+        if host is not None and ipaddress.ip_address(host).is_unspecified:
+            raise ValueError("escolha o IP de uma interface, não 0.0.0.0 ou ::")
+        self.identity = load_or_create(root / "identity")
+        self.store = DeviceStore(root / "devices.db")
+        self.hub = Hub(self.store, name)
+        self.server = DuplexServer(self.identity, self.hub, self._approve)
+        self._fixed_host = host
+        self._wanted_port = port
+        self.host: str | None = None
+        self.port: int | None = None
+        self.paused = self.store.setting("paused") == "1"
+        self._runner: web.AppRunner | None = None
+        self._site: web.SockSite | None = None
+        self._monitor: asyncio.Task | None = None
+        self._requests: dict[str, asyncio.Future] = {}
+        self._window: PairingWindow | None = None
+
+    @property
+    def name(self) -> str:
+        return self.hub.name
+
+    def _emit(self, event: str, data: object = None) -> None:
+        self.hub.emit(event, data)
+
+    async def start(self) -> None:
+        self._runner = web.AppRunner(self.server.app(), access_log=None)
+        await self._runner.setup()
+        await self._apply_network()
+        self._monitor = asyncio.create_task(self._watch_network())
+
+    async def stop(self) -> None:
+        if self._monitor is not None:
+            self._monitor.cancel()
+        await self._close_site()
+        if self._runner is not None:
+            await self._runner.cleanup()
+        self.store.close()
+
+    async def _watch_network(self) -> None:
+        while True:
+            await asyncio.sleep(NETWORK_CHECK_INTERVAL)
+            try:
+                await self._apply_network()
+            except Exception:
+                log.exception("falha ao atualizar a rede")
+
+    async def _close_site(self) -> None:
+        if self._site is not None:
+            await self._site.stop()
+            self._site = None
+        self.host = self.port = None
+
+    async def _apply_network(self) -> None:
+        wanted = None if self.paused else (self._fixed_host or lan_address())
+        if wanted == self.host and (wanted is None or self._site is not None):
+            return
+        await self._close_site()
+        self.cancel_pairing()
+        if wanted is not None:
+            try:
+                sock = bind(wanted, self._wanted_port)
+            except OSError as e:
+                log.error("não consegui escutar em %s:%s (%s)", wanted, self._wanted_port, e)
+                self._emit("state-changed")
+                return
+            self._site = web.SockSite(self._runner, sock, ssl_context=self.identity.server_ssl_context())
+            await self._site.start()
+            self.host, self.port = wanted, sock.getsockname()[1]
+            log.info("ouvindo em %s:%s", self.host, self.port)
+        else:
+            log.info("sem rede local" if not self.paused else "serviço pausado")
+        self._emit("state-changed")
+
+    async def set_paused(self, paused: bool) -> None:
+        self.paused = paused
+        self.store.set_setting("paused", "1" if paused else "0")
+        if paused:
+            for view in self.hub.devices():
+                if view.connected:
+                    await self.hub.disconnect(view.device.id)
+        await self._apply_network()
+
+    def start_pairing(self) -> str:
+        if self.host is None:
+            raise NotListening()
+        self._window = self.server.open_pairing()
+        self._emit("state-changed")
+        return build_uri(PairingInfo(self.host, self.port, self.identity.fingerprint, self._window.secret, self.name))
+
+    def cancel_pairing(self) -> None:
+        self.server.close_pairing()
+        self._window = None
+        for future in self._requests.values():
+            if not future.done():
+                future.set_result(False)
+        self._emit("state-changed")
+
+    @property
+    def pairing_remaining(self) -> float:
+        window = self._window
+        if window is None or not window.is_open:
+            return 0.0
+        return window.remaining
+
+    async def _approve(self, name: str, address: str) -> bool:
+        request_id = str(uuid.uuid4())
+        future = asyncio.get_running_loop().create_future()
+        self._requests[request_id] = future
+        self._window = None
+        self._emit("pairing-requested", (request_id, name, address))
+        accepted = False
+        try:
+            accepted = await future
+        finally:
+            self._requests.pop(request_id, None)
+            self._emit("pairing-finished", (request_id, accepted))
+        return accepted
+
+    def answer_pairing(self, request_id: str, accept: bool) -> None:
+        future = self._requests.get(request_id)
+        if future is None or future.done():
+            raise KeyError(request_id)
+        future.set_result(accept)

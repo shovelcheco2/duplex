@@ -42,6 +42,10 @@ class PairingWindow:
         self._used = False
 
     @property
+    def remaining(self) -> float:
+        return max(0.0, self._expires - self._clock())
+
+    @property
     def is_open(self) -> bool:
         return not self._used and self._failures < MAX_FAILURES and self._clock() < self._expires
 
