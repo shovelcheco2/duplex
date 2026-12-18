@@ -12,7 +12,7 @@ Só aparece aqui o que foi realmente testado.
 
 | Data | Aparelho | Android | Resultado |
 |---|---|---|---|
-| — | — | — | APK debug compilado (minSdk 34, targetSdk 36); ainda não instalado em aparelho |
+| 2026-12-18 | POCO X8 Pro (HyperOS 4.0) | 17 (API 37) | APK debug: pareamento pelo código colado, ping de 5–7 ms no Wi-Fi, credencial mantida após fechar o app, revogação detectada, certificado errado recusado sem o pedido chegar ao PC. Leitor de QR não testado. |
 
 Build: JDK 21.0.13, Gradle 9.9.3, AGP 9.5.3, Kotlin 2.4.10, compileSdk 37.2.
 
@@ -21,6 +21,6 @@ Build: JDK 21.0.13, Gradle 9.9.3, AGP 9.5.3, Kotlin 2.4.10, compileSdk 37.2.
 | Cenário | Resultado |
 |---|---|
 | Loopback (cliente Kotlin JVM contra o serviço) | ok |
-| Wi-Fi doméstico, celular físico | pendente |
+| Wi-Fi doméstico, celular físico | ok (sem regra de firewall adicionada) |
 | Hotspot do celular | pendente |
 | Firewall ativo no desktop | pendente (o estado do ufw exige root para consultar) |
