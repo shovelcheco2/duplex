@@ -16,6 +16,7 @@ O computador roda um serviço pequeno e um app GTK 4 com libadwaita. O celular r
 - Fotos e vídeos recebidos em Imagens/Duplex, nos dois lados; o resto em Downloads
 - Receber do computador com o app fechado, com notificação para abrir ou mostrar na pasta
 - Ver a bateria do celular no computador
+- Achar o computador sozinho na rede quando o IP dele muda, sem parear de novo
 - Desparear por qualquer um dos lados
 
 ## Instalação
@@ -43,7 +44,7 @@ Desinstalar: `./instalar.sh --remover`.
 
 - Desktop: Python 3.12 ou mais novo, PyGObject com GTK 4 e libadwaita 1.5 ou mais novo, `python3-cryptography` e `python3-venv`. Testado no Ubuntu 26.04.1 com GNOME 50.1 em Wayland.
 - Android 14 ou mais novo. O leitor de QR usa o Google Play Services; sem ele, dá para colar o código.
-- Os dois na mesma rede local, sem isolamento de clientes no roteador.
+- Os dois na mesma rede local, sem isolamento de clientes no roteador. Para achar o computador quando o IP muda, o `avahi-daemon` precisa estar rodando (padrão no Ubuntu).
 
 Detalhes em [docs/compatibility.md](docs/compatibility.md).
 

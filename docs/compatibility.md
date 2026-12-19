@@ -16,6 +16,7 @@ Só aparece aqui o que foi realmente testado.
 | 2026-12-18 | POCO X8 Pro (HyperOS 4.0) | 17 (API 37) | APK debug: pareamento pelo código colado, ping de 5–7 ms no Wi-Fi, credencial mantida após fechar o app, revogação detectada, certificado errado recusado sem o pedido chegar ao PC. Leitor de QR não testado. |
 | 2026-12-19 | POCO X8 Pro | 17 (API 37) | E1 completo, também no APK de release: leitor de QR, pareamento, bateria, foto pelo Compartilhar, texto, link e arquivo do PC (hash conferido) e despareamento pelo celular |
 | 2026-12-19 | POCO X8 Pro | 17 (API 37) | Integração: link compartilhado cai direto na área de transferência do GNOME (extensão ativa após relogar), copiar no PC e colar no celular, receber com o app fechado |
+| 2026-12-19 | POCO X8 Pro | 17 (API 37) | Descoberta: PC em outra porta achado em 2 s com a tela ligada e em sono profundo forçado (`deviceidle force-idle`); volta à porta padrão em 39 s |
 
 Build: JDK 21.0.13, Gradle 9.9.3, AGP 9.5.3, Kotlin 2.4.10, compileSdk 37.2.
 

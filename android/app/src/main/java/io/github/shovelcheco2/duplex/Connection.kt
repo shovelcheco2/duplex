@@ -1,6 +1,11 @@
 package io.github.shovelcheco2.duplex
 
 import android.app.Application
+import android.content.IntentFilter
+import android.content.Intent
+import android.content.BroadcastReceiver
+import android.net.ConnectivityManager
+import android.net.Network
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -102,6 +107,22 @@ class Connection(private val app: Application) {
         scope.launch {
             transfers.collect { refresh() }
         }
+        // In deep sleep the CPU stops and the backoff timer with it; lighting the screen is the moment to try again.
+        app.registerReceiver(
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = reconnectIfDown()
+            },
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            },
+        )
+        // Switching networks: try now instead of waiting out the backoff.
+        app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = reconnectIfDown()
+            },
+        )
     }
 
     private val discovery = Discovery(app)
@@ -143,7 +164,12 @@ class Connection(private val app: Application) {
 
     fun setVisible(shown: Boolean) {
         visible = (visible + if (shown) 1 else -1).coerceAtLeast(0)
-        refresh()
+        if (shown) reconnectIfDown() else refresh()
+    }
+
+    private fun reconnectIfDown() {
+        val link = phone.value?.link?.value ?: return
+        if (link != Link.Online && link != Link.Revoked) retry()
     }
 
     fun setKeepConnected(enabled: Boolean) {
