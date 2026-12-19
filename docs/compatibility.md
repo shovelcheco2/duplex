@@ -6,13 +6,15 @@ Só aparece aqui o que foi realmente testado.
 
 | Data | Distro | GNOME | Sessão | Python | GTK / libadwaita | aiohttp | OpenSSL | Resultado |
 |---|---|---|---|---|---|---|---|---|
-| 2026-12-18 | Ubuntu 26.04.1 LTS | 50.1 | Wayland | 3.14.4 | 4.22.4 / 1.9.1 (não usados no E0) | 3.14.5 | 3.5.5 | testes automáticos, CLI em 127.0.0.1 e no IP da rede local |
+| 2026-12-18 | Ubuntu 26.04.1 LTS | 50.1 | Wayland | 3.14.4 | 4.22.4 / 1.9.1 | 3.14.5 | 3.5.5 | E0: testes automáticos e CLI no IP da rede local |
+| 2026-12-18 | Ubuntu 26.04.1 LTS | 50.1 | Wayland | 3.14.4 | 4.22.4 / 1.9.1 | 3.14.5 | 3.5.5 | E1: 130 testes, interop com o cliente Kotlin, UI pelo Broadway, `instalar.sh` e serviço pelo systemd --user |
 
 ## Android
 
 | Data | Aparelho | Android | Resultado |
 |---|---|---|---|
 | 2026-12-18 | POCO X8 Pro (HyperOS 4.0) | 17 (API 37) | APK debug: pareamento pelo código colado, ping de 5–7 ms no Wi-Fi, credencial mantida após fechar o app, revogação detectada, certificado errado recusado sem o pedido chegar ao PC. Leitor de QR não testado. |
+| — | POCO X8 Pro | 17 (API 37) | E1 ainda não instalado: o celular saiu da rede antes. Testado só o cliente Kotlin na JVM contra o serviço |
 
 Build: JDK 21.0.13, Gradle 9.9.3, AGP 9.5.3, Kotlin 2.4.10, compileSdk 37.2.
 

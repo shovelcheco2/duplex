@@ -5,7 +5,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=dbus
-BusName=io.github.shovelcheco2.Duplex
+BusName=io.github.shovelcheco2.Duplex.Service
 ExecStart=@BINDIR@/duplex-service serve
 Restart=on-failure
 RestartSec=5

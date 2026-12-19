@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Duplex
+Comment=Envie arquivos, textos e links entre o celular e o computador
+Exec=@BINDIR@/duplex
+Icon=io.github.shovelcheco2.Duplex
+Terminal=false
+Categories=Network;FileTransfer;GTK;
+Keywords=android;celular;telefone;transferir;enviar;
+StartupNotify=true

@@ -1,10 +1,10 @@
-# Segurança e modelo de ameaças (E0)
+# Segurança e modelo de ameaças
 
 ## O que se protege
 
 - A chave privada TLS do desktop: `~/.local/share/duplex/identity/key.pem`, com modo 600 e diretório com modo 700.
 - As credenciais dos dispositivos. O desktop guarda só o SHA-256 do token em `devices.db`, com modo 600. O Android guarda o token cifrado com AES-GCM, usando uma chave do Android Keystore que não pode ser exportada, e o exclui de backup.
-- No futuro, o conteúdo trocado (textos, links, arquivos). No E0 ainda não há troca de conteúdo.
+- O conteúdo trocado: textos, links e arquivos. Só passa pela conexão TLS autenticada e não vai para o log.
 
 ## Quem se considera adversário
 
@@ -31,9 +31,18 @@ Fora do escopo: root ou malware na própria máquina ou no próprio celular, e a
 
 O certificado vale 20 anos. Para trocá-lo, apague `~/.local/share/duplex/identity/` e reinicie o serviço. Todos os celulares passam a falhar no pin e precisam parear de novo. Uma rotação sem re-pareamento (o certificado antigo assinando o novo) fica para quando houver motivo.
 
-## Limitações conhecidas no E0
+## Recebimento de arquivos
 
-- Não há rate limit por IP. A defesa de força bruta é a janela, que é curta, de uso único e limitada a 5 erros. Fora dela, `/v1/pair` responde `pairing_closed` sem processar nada.
-- A revogação feita pela CLI é notada pela sessão aberta só na próxima mensagem. No E1, a revogação vai passar pelo IPC do serviço e fechar a sessão na hora.
-- O aceite do pareamento é feito no terminal. A interface GTK entra no E1.
-- O código no terminal fica no histórico de rolagem. Ele expira em 2 minutos, então o risco fica limitado.
+- Nada é gravado sem aceite do usuário naquele lado.
+- O nome vindo do outro aparelho é metadado não confiável. O protocolo recusa separadores, `..`, caracteres de controle e de formatação, e mais de 255 bytes. O desktop ainda tira pontos e espaços do começo e grava pelo descritor da pasta (`openat`), com `O_NOFOLLOW`, sem seguir links simbólicos.
+- O arquivo vai para um `.part` com modo 600 e só ganha o nome final depois de conferir tamanho e SHA-256. O nome final é reservado com `O_EXCL`, então um arquivo existente nunca é substituído.
+- Antes de aceitar, o desktop confere o espaço livre e o limite de tamanho (16 GiB). Disco cheio no meio apaga o `.part` e marca a transferência como falha.
+- Só o aparelho envolvido acessa o conteúdo de uma transferência; para outro, a resposta é `404`.
+- Arquivos recebidos nunca são abertos automaticamente. Links só abrem com um clique, e só `http` e `https` passam pela validação.
+
+## Limitações conhecidas
+
+- Não há rate limit por IP. A defesa contra força bruta é a janela de pareamento, que é curta, de uso único e limitada a 5 erros. Fora dela, `/v1/pair` responde `pairing_closed` sem processar nada.
+- O código de pareamento aparece no terminal quando se usa `duplex-service pair` e fica no histórico de rolagem. Ele expira em 2 minutos.
+- O histórico no desktop guarda o texto dos textos e links recebidos e enviados, sem cifrar, no `devices.db` com modo 600. **Limpar histórico** apaga.
+- O app Android guarda o arquivo recebido em Downloads pelo MediaStore. Outros apps com acesso a Downloads podem vê-lo.

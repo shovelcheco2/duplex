@@ -1,69 +1,105 @@
 # Duplex
 
-[![Plataforma](https://img.shields.io/badge/plataforma-GNOME%20%2B%20Android-informational)](#requisitos)
+[![Plataforma](https://img.shields.io/badge/plataforma-GNOME%20%2B%20Android%2014%2B-informational)](#requisitos)
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 
-Duplex conecta um celular Android a um computador Linux com GNOME pela rede local, sem conta, servidor externo ou telemetria. O objetivo é trocar textos, links e arquivos entre os dois com uma interface própria nos dois lados.
+Duplex conecta um celular Android a um computador Linux com GNOME pela rede local. Ele envia arquivos, textos e links nos dois sentidos e mostra a bateria do celular, sem conta, servidor externo ou telemetria.
 
-O projeto está no começo (marco E0). Por enquanto, ele só pareia o celular com o computador de forma segura e testa a conexão. Ainda não há troca de conteúdo nem interface gráfica no desktop.
+O computador roda um serviço pequeno e um app GTK 4 com libadwaita. O celular roda um app próprio em Material 3. A conexão é cifrada, e o pareamento por QR fixa o certificado do computador.
 
-<!-- Captura: ainda não há. Entra quando existir a interface do E1. -->
+![Janela do Duplex com o celular conectado, botões de envio, uma transferência concluída e a lista de textos e links recebidos](docs/janela.png)
 
-- Parear por QR code, sem criar conta
-- Conexão cifrada, com o certificado do computador conferido pelo QR
-- Aceite do pareamento no computador
-- Despareamento pelo computador; no celular, Esquecer apaga a credencial local
+- Parear por QR code, sem criar conta, com aceite no computador
+- Enviar arquivos, textos e links do celular para o computador, inclusive pelo menu Compartilhar do Android
+- Enviar arquivos, textos e links do computador para o celular
+- Aceitar ou recusar cada arquivo antes de ele ser gravado
+- Ver progresso, cancelar e saber se a transferência terminou ou falhou
+- Ver a bateria do celular e se ele está conectado
+- Copiar um texto recebido ou abrir um link só quando quiser
+- Pausar o serviço e desparear por qualquer um dos lados
 
 ## Instalação
 
-Ainda não há instalador nem release. Para rodar do repositório:
-
 ```sh
-git clone https://github.com/shovelcheco2/duplex.git
-cd duplex
-python3 -m venv --system-site-packages .venv
-.venv/bin/pip install aiohttp qrcode
+curl -fsSL https://raw.githubusercontent.com/shovelcheco2/duplex/main/instalar.sh | bash
 ```
 
-O app Android é compilado a partir de `android/` (ver [Desenvolvimento](#desenvolvimento)).
+Instala em `~/.local`, sem `sudo`: o app no menu, o serviço de usuário do systemd (inicia com a sessão) e um ambiente Python próprio com as dependências. Do repositório clonado, o mesmo vale com `./instalar.sh`.
+
+O app Android ainda não tem release: compile o APK (ver [Desenvolvimento](#desenvolvimento)) e instale com `adb install`.
+
+Para rodar sem instalar, a partir do repositório:
+
+```sh
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install aiohttp qrcode
+PYTHONPATH=desktop .venv/bin/python -m duplex_service serve &
+PYTHONPATH=desktop .venv/bin/python -m duplex_ui
+```
+
+Desinstalar: `./instalar.sh --remover`.
 
 ### Requisitos
 
-- Desktop: Python 3.12 ou mais novo, `cryptography` (pacote `python3-cryptography`), `aiohttp` e `qrcode`. Testado no Ubuntu 26.04.1 com GNOME 50.1 em Wayland.
-- Android 14 ou mais novo, com Google Play Services para o leitor de QR. Sem Play Services, dá para colar o código.
-- Os dois aparelhos na mesma rede local, sem isolamento de clientes no roteador.
+- Desktop: Python 3.12 ou mais novo, PyGObject com GTK 4 e libadwaita 1.5 ou mais novo, `python3-cryptography` e `python3-venv`. Testado no Ubuntu 26.04.1 com GNOME 50.1 em Wayland.
+- Android 14 ou mais novo. O leitor de QR usa o Google Play Services; sem ele, dá para colar o código.
+- Os dois na mesma rede local, sem isolamento de clientes no roteador.
 
 Detalhes em [docs/compatibility.md](docs/compatibility.md).
 
+### Limitações
+
+- O celular só fica conectado com o app aberto. Fechou o app, a sessão cai e volta quando ele abrir de novo.
+- Só a rede local. Conexão de qualquer lugar está no planejamento futuro.
+- Se houver firewall no computador, libere a porta 41730 para a sua rede, por exemplo: `sudo ufw allow from 192.168.0.0/16 to any port 41730 proto tcp`.
+
 ## Uso
 
-No computador:
+### Parear
 
-```sh
-PYTHONPATH=desktop .venv/bin/python -m duplex_service serve --pair
-```
+No computador, abra o Duplex e clique em **Parear celular**. No celular, abra o Duplex, toque em **Escanear código** e confira o nome do computador. O computador pergunta se o aparelho é o seu: aceite só se for.
 
-O serviço escuta no IP da rede local, na porta 41730, e mostra um QR válido por 2 minutos. No celular, abra o Duplex, toque em **Escanear código**, confira o nome do computador e toque em **Parear**. Depois, aceite o pedido no terminal. A partir daí, **Testar conexão** mostra o tempo de resposta.
+### Enviar e receber
 
-Outros comandos:
+No computador, use **Enviar arquivo**, **Enviar texto** ou **Enviar link**. Ao chegar, o celular pede para aceitar o arquivo, que vai para a pasta Downloads.
+
+No celular, use os botões da tela ou o menu **Compartilhar** de outro app e escolha **Enviar ao computador**. Arquivos que chegam no computador esperam o aceite na lista de transferências e vão para a pasta configurada nas Preferências (Downloads por padrão). Um arquivo nunca substitui outro com o mesmo nome: o Duplex acrescenta um número.
+
+Textos e links recebidos ficam em **Atividade**, com botões para copiar e abrir.
+
+### Atalhos
+
+| Atalho | Ação |
+|---|---|
+| Ctrl+O | Enviar arquivo |
+| Ctrl+T | Enviar texto |
+| Ctrl+L | Enviar link |
+| Ctrl+, | Preferências |
+| Ctrl+W | Fechar a janela |
+| Ctrl+Q | Sair |
+
+### Linha de comando
+
+`duplex-service` fala com o serviço pelo D-Bus de sessão:
 
 | Comando | O que faz |
 |---|---|
-| `serve [--pair] [--host IP] [--port N] [--name NOME]` | inicia o serviço; `--pair` abre a janela de pareamento |
-| `devices` | lista os dispositivos pareados |
+| `status` | estado do serviço e dos aparelhos |
+| `pair` | mostra o QR no terminal e pergunta o aceite |
+| `send-text ID TEXTO`, `send-link ID URL`, `send-file ID ARQUIVO` | envia ao celular |
+| `transfers`, `accept ID`, `reject ID`, `cancel ID` | lista e controla transferências |
 | `revoke ID` | remove um pareamento |
-| `client-pair CÓDIGO` / `client-ping` | cliente de referência, para testar sem o celular |
-
-Se o celular não alcançar o computador, verifique se o firewall libera a porta 41730/TCP na rede local. O Duplex não altera o firewall.
 
 ## Dados
 
-Tudo fica em `~/.local/share/duplex/` (ou em `$XDG_DATA_HOME/duplex/`):
+No computador, tudo fica em `~/.local/share/duplex/`:
 
-- `identity/`: certificado e chave TLS do computador. A chave fica legível só pelo seu usuário.
-- `devices.db`: dispositivos pareados, guardando só o hash de cada credencial.
+- `identity/`: certificado e chave TLS do computador, legíveis só pelo seu usuário.
+- `devices.db`: aparelhos pareados (só o hash de cada credencial), histórico de textos, links e transferências, e as preferências.
 
-No celular, a credencial fica cifrada com uma chave do Android Keystore e não entra no backup. Nada sai da rede local. Modelo de ameaças e limitações: [docs/SECURITY.md](docs/SECURITY.md). Protocolo: [protocol/v1.md](protocol/v1.md).
+No celular, a credencial fica cifrada com uma chave do Android Keystore e não entra no backup. O histórico do celular fica só na memória. **Limpar histórico** apaga a lista do aparelho onde foi usado, mas não os arquivos recebidos.
+
+Nada sai da rede local, e o conteúdo dos textos, links e arquivos não vai para o log. Modelo de ameaças: [docs/SECURITY.md](docs/SECURITY.md). Protocolo: [protocol/v1.md](protocol/v1.md).
 
 ## Desenvolvimento
 
@@ -80,29 +116,17 @@ source tools/env.sh
 cd android && ./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-Interoperabilidade (sobe o serviço Python e roda o cliente Kotlin contra ele):
+Interoperabilidade: `tools/interop.sh` sobe o serviço num D-Bus privado e roda o cliente Kotlin (na JVM) contra ele, com pareamento, bateria, texto, arquivos nos dois sentidos e despareamento.
 
-```sh
-source tools/env.sh && tools/interop.sh
-```
+Interface sem abrir janela na sua sessão: `tools/broadway-session.sh` sobe serviço e UI num D-Bus privado, com a UI no navegador em `http://127.0.0.1:8085/`.
 
-Para ver mais detalhes no log do serviço: `DUPLEX_DEBUG=1`.
-
-### Como validar no celular
-
-1. Libere a porta, se houver firewall: `sudo ufw allow from 192.168.0.0/16 to any port 41730 proto tcp` (ajuste a faixa da sua rede).
-2. Instale o APK: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`.
-3. No computador: `PYTHONPATH=desktop .venv/bin/python -m duplex_service serve --pair`.
-4. No celular: escaneie, confira o nome, toque em Parear e aceite no terminal com `s`.
-5. Toque em **Testar conexão**: deve aparecer "Resposta de … em N ms".
-6. Em outro terminal: `PYTHONPATH=desktop .venv/bin/python -m duplex_service devices` e `revoke ID`. No celular, **Testar conexão** deve avisar que o celular foi desconectado e voltar à tela de pareamento.
-7. Pin errado: com `serve --pair` rodando, copie o código `duplex://` do terminal, troque o primeiro caractere depois de `fp=` e cole no celular. Ele deve recusar com "O certificado do computador não confere", e o QR original deve continuar funcionando.
+Mais detalhes no log do serviço: `DUPLEX_DEBUG=1`.
 
 ## Créditos
 
 Desenvolvido com auxílio de ferramentas de IA.
 
-Bibliotecas: [aiohttp](https://github.com/aio-libs/aiohttp) (Apache-2.0), [cryptography](https://github.com/pyca/cryptography) (Apache-2.0/BSD), [python-qrcode](https://github.com/lincolnloop/python-qrcode) (BSD), [OkHttp](https://github.com/square/okhttp) (Apache-2.0), Jetpack Compose e AndroidX (Apache-2.0), Google code scanner (termos do Google Play Services).
+Usa [aiohttp](https://github.com/aio-libs/aiohttp) (Apache-2.0), [cryptography](https://github.com/pyca/cryptography) (Apache-2.0 ou BSD), [python-qrcode](https://github.com/lincolnloop/python-qrcode) (BSD), [PyGObject](https://gitlab.gnome.org/GNOME/pygobject), GTK e libadwaita (LGPL-2.1+), [OkHttp](https://github.com/square/okhttp) (Apache-2.0), Jetpack Compose (Apache-2.0) e o leitor de código do Google Play Services. A captura usa só dados de teste.
 
 ## Licença
 
