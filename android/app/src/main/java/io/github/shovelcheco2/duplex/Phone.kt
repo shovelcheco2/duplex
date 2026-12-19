@@ -69,6 +69,7 @@ data class TransferItem(
     val transferred: Long = 0,
     val code: String? = null,
     val location: String? = null,
+    val at: Long = System.currentTimeMillis(),
 )
 
 /** What arrived from the computer, for the clipboard and notifications. */

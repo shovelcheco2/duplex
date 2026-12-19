@@ -1,0 +1,185 @@
+/* Duplex: graphite console. Colour carries state only. */
+:root {
+  --window-bg-color: #0D1117;
+  --window-fg-color: #E6EDF3;
+  --view-bg-color: #151A22;
+  --view-fg-color: #E6EDF3;
+  --headerbar-bg-color: #0D1117;
+  --headerbar-fg-color: #E6EDF3;
+  --headerbar-shade-color: #262C36;
+  --sidebar-bg-color: #0D1117;
+  --card-bg-color: #151A22;
+  --card-fg-color: #E6EDF3;
+  --card-shade-color: #262C36;
+  --dialog-bg-color: #0D1117;
+  --dialog-fg-color: #E6EDF3;
+  --popover-bg-color: #1B212B;
+  --popover-fg-color: #E6EDF3;
+  --accent-bg-color: #1F6FEB;
+  --accent-fg-color: #FFFFFF;
+  --accent-color: #79C0FF;
+  --destructive-bg-color: #DA3633;
+  --destructive-color: #F85149;
+  --success-color: #56D364;
+  --warning-color: #E3B341;
+  --error-color: #F85149;
+  --border-color: #262C36;
+}
+
+@define-color dx_ground #0D1117;
+@define-color dx_panel #151A22;
+@define-color dx_raised #1B212B;
+@define-color dx_seam #262C36;
+@define-color dx_text #E6EDF3;
+@define-color dx_muted #8B949E;
+@define-color dx_ok #56D364;
+@define-color dx_wait #E3B341;
+@define-color dx_move #79C0FF;
+@define-color dx_bad #F85149;
+
+window.duplex,
+.main-page,
+scrolledwindow,
+viewport {
+  background-color: @dx_ground;
+  color: @dx_text;
+}
+
+headerbar {
+  background-color: @dx_ground;
+  color: @dx_text;
+  box-shadow: inset 0 -1px @dx_seam;
+  min-height: 46px;
+}
+
+.wordmark {
+  font-family: "Lexend";
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.18em;
+}
+
+.mono,
+.numeric {
+  font-family: "JetBrains Mono";
+  font-feature-settings: "tnum";
+}
+
+.muted { color: @dx_muted; }
+.ok { color: @dx_ok; }
+.wait { color: @dx_wait; }
+.move { color: @dx_move; }
+.bad { color: @dx_bad; }
+
+.panel {
+  background-color: @dx_panel;
+  border: 1px solid @dx_seam;
+  border-radius: 8px;
+}
+
+.panel-title {
+  font-family: "JetBrains Mono";
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: @dx_muted;
+}
+
+.seam { background-color: @dx_seam; min-height: 1px; min-width: 1px; }
+
+/* Connection */
+.device-name {
+  font-family: "Lexend";
+  font-weight: 600;
+  font-size: 24px;
+  letter-spacing: -0.01em;
+}
+.state-word { font-family: "JetBrains Mono"; font-size: 13px; }
+.dot { min-width: 8px; min-height: 8px; border-radius: 4px; }
+.dot.ok { background-color: @dx_ok; }
+.dot.wait { background-color: @dx_wait; }
+.dot.off { background-color: @dx_muted; }
+.dot.bad { background-color: @dx_bad; }
+
+.link-line { min-height: 2px; background-color: @dx_seam; }
+.link-line.ok { background-color: alpha(@dx_ok, 0.7); }
+.endpoint { font-family: "JetBrains Mono"; font-size: 12px; color: @dx_muted; }
+
+.battery-figure { font-family: "JetBrains Mono"; font-size: 20px; font-weight: 500; }
+levelbar.battery trough { min-height: 4px; border-radius: 2px; background-color: @dx_seam; }
+levelbar.battery block.filled { border-radius: 2px; background-color: @dx_text; }
+levelbar.battery.low block.filled { background-color: @dx_bad; }
+levelbar.battery.charging block.filled { background-color: @dx_ok; }
+
+/* Buttons */
+button.console {
+  background-color: @dx_raised;
+  color: @dx_text;
+  border: 1px solid @dx_seam;
+  border-radius: 6px;
+  padding: 6px 12px;
+  box-shadow: none;
+  font-weight: 500;
+}
+button.console:hover { border-color: alpha(@dx_move, 0.6); }
+button.console:active { background-color: alpha(@dx_move, 0.12); }
+button.console.primary {
+  background-color: #1F6FEB;
+  border-color: #388BFD;
+  color: #FFFFFF;
+}
+button.console.primary:hover { background-color: #2B7AF0; }
+button.console.danger {
+  background-color: transparent;
+  color: @dx_bad;
+  border: 1px solid alpha(@dx_bad, 0.5);
+}
+button.console.danger:hover { background-color: alpha(@dx_bad, 0.08); }
+button.ghost {
+  background: none;
+  box-shadow: none;
+  border: none;
+  color: @dx_muted;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 6px;
+}
+button.ghost:hover { color: @dx_text; background-color: @dx_raised; }
+button:focus-visible { outline: 2px solid @dx_move; outline-offset: 1px; }
+
+/* Log */
+.log-row { padding: 10px 14px; }
+.log-row:hover { background-color: alpha(@dx_raised, 0.7); }
+.log-time { font-family: "JetBrains Mono"; font-size: 12px; color: @dx_muted; }
+.log-size { font-family: "JetBrains Mono"; font-size: 12px; color: @dx_muted; }
+.log-title { font-weight: 500; }
+.log-detail { font-size: 12px; color: @dx_muted; }
+.log-day {
+  font-family: "JetBrains Mono";
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: @dx_muted;
+  padding: 12px 14px 6px;
+}
+.thumb { border-radius: 6px; }
+.kind-icon {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 6px;
+  background-color: @dx_raised;
+  color: @dx_muted;
+}
+progressbar.transfer trough { min-height: 3px; background-color: @dx_seam; border-radius: 2px; }
+progressbar.transfer progress { min-height: 3px; background-color: @dx_move; border-radius: 2px; }
+
+/* Empty, stopped and pairing states */
+.hero-title { font-family: "Lexend"; font-weight: 600; font-size: 22px; }
+.hero-body { color: @dx_muted; }
+.qr-frame { background-color: #FFFFFF; border-radius: 8px; padding: 14px; }
+
+banner revealer widget { background-color: alpha(@dx_wait, 0.14); color: @dx_wait; }
+
+.log-detail.ok { color: @dx_ok; }
+.log-detail.wait { color: @dx_wait; }
+.log-detail.move { color: @dx_move; }
+.log-detail.bad { color: @dx_bad; }

@@ -7,50 +7,58 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,26 +68,35 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
     private val model: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         setContent {
-            val context = LocalContext.current
-            val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            MaterialTheme(colorScheme = colors) {
+            DuplexTheme {
                 DuplexApp(model, onScan = ::scan)
             }
         }
@@ -123,20 +140,20 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = Console.ground,
         topBar = {
             TopAppBar(
-                title = { Text("Duplex") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Console.ground),
+                title = { Text("DUPLEX", fontFamily = Lexend, fontWeight = FontWeight(600), fontSize = 15.sp, letterSpacing = 3.sp) },
                 actions = {
                     if (credential != null) {
-                        TextButton(onClick = { menu = true }) { Text("Mais") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(painterResource(R.drawable.ic_more), contentDescription = "Mais opções", tint = Console.muted)
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Console.raised) {
                             DropdownMenuItem(text = { Text("Limpar histórico") }, onClick = {
                                 menu = false
                                 model.connection.clearHistory()
-                            })
-                            DropdownMenuItem(text = { Text("Desparear") }, onClick = {
-                                menu = false
-                                confirmUnpair = true
                             })
                         }
                     }
@@ -146,26 +163,27 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp,
-            bottom = padding.calculateBottomPadding() + 16.dp,
+            start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 4.dp,
+            bottom = padding.calculateBottomPadding() + 24.dp,
         )
         when {
             !loaded -> Unit
             credential == null -> PairingScreen(state, model, onScan, contentPadding)
-            else -> ConnectedScreen(credential!!, model, contentPadding)
+            else -> ConnectedScreen(credential!!, model, contentPadding, onUnpair = { confirmUnpair = true })
         }
     }
 
     state.pending?.let { info ->
         AlertDialog(
             onDismissRequest = model::cancelPairing,
+            containerColor = Console.raised,
             title = { Text("Parear com ${info.name}?") },
             text = {
-                Text(
-                    "Endereço ${info.host}:${info.port}\n" +
-                        "Certificado ${b64url(info.fingerprint).take(12)}…\n\n" +
-                        "Depois de continuar, confirme o pedido no computador.",
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${info.host}:${info.port}", style = monoSmall, color = Console.muted)
+                    Text("Certificado ${b64url(info.fingerprint).take(12)}…", style = monoSmall, color = Console.muted)
+                    Text("Depois de continuar, confirme o pedido no computador.")
+                }
             },
             confirmButton = { TextButton(onClick = model::confirmPairing, enabled = !state.busy) { Text("Parear") } },
             dismissButton = { TextButton(onClick = model::cancelPairing) { Text("Cancelar") } },
@@ -175,13 +193,14 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
+            containerColor = Console.raised,
             title = { Text("Desparear?") },
             text = { Text("O computador esquece este celular. Para usar de novo, será preciso parear outra vez.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnpair = false
                     model.unpair()
-                }) { Text("Desparear") }
+                }, colors = ButtonDefaults.textButtonColors(contentColor = Console.bad)) { Text("Desparear") }
             },
             dismissButton = {
                 Row {
@@ -203,31 +222,55 @@ private fun PairingScreen(state: UiState, model: MainViewModel, onScan: () -> Un
         Modifier.fillMaxSize().padding(padding),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Nenhum computador pareado.", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(24.dp))
+        Text("Nenhum computador pareado", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
         Text(
-            "No computador, abra o Duplex e escolha Parear celular. Os dois precisam estar na mesma rede Wi-Fi.",
-            style = MaterialTheme.typography.bodyLarge,
+            "No computador, abra o Duplex e toque em Parear. Os dois precisam estar na mesma rede Wi-Fi.",
+            color = Console.muted,
         )
-        Button(onClick = onScan, modifier = Modifier.fillMaxWidth(), enabled = !state.busy) { Text("Escanear código") }
-        OutlinedTextField(
-            value = pasted,
-            onValueChange = { pasted = it },
-            label = { Text("Ou cole o código duplex://") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedButton(
-            onClick = { model.onScanned(pasted) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = pasted.isNotBlank() && !state.busy,
-        ) { Text("Usar código colado") }
-        if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+        Button(
+            onClick = onScan, modifier = Modifier.fillMaxWidth().height(48.dp), enabled = !state.busy,
+            shape = Console.controlShape, border = BorderStroke(1.dp, Console.primaryEdge),
+        ) { Text("Escanear código") }
+        Spacer(Modifier.height(8.dp))
+        Panel("Ou cole o código") {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = pasted,
+                    onValueChange = { pasted = it },
+                    placeholder = { Text("duplex://pair?…", style = monoSmall) },
+                    singleLine = true,
+                    textStyle = monoSmall.copy(color = Console.text),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = Console.controlShape,
+                )
+                OutlinedButton(
+                    onClick = { model.onScanned(pasted) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = pasted.isNotBlank() && !state.busy,
+                    shape = Console.controlShape, border = consoleBorder, colors = consoleButtonColors(),
+                ) { Text("Usar código colado") }
+            }
+        }
+        if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally), color = Console.move)
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+private sealed interface Entry {
+    val at: Long
+    val key: String
+    data class File(val item: TransferItem) : Entry {
+        override val at get() = item.at
+        override val key get() = "t" + item.id
+    }
+    data class Note(val item: Activity) : Entry {
+        override val at get() = item.at
+        override val key get() = "a" + item.id
+    }
+}
+
 @Composable
-private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: PaddingValues) {
+private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: PaddingValues, onUnpair: () -> Unit) {
     val link by model.connection.link.collectAsStateWithLifecycle()
     val transfers by model.connection.transfers.collectAsStateWithLifecycle()
     val activity by model.connection.activity.collectAsStateWithLifecycle()
@@ -242,89 +285,78 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
         }
     }
     var compose by rememberSaveable { mutableStateOf<String?>(null) }
+    var settings by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) model.sendUris(uris)
     }
-    val online = link == Link.Online
+    val entries = remember(transfers, activity) {
+        (transfers.map { Entry.File(it) } + activity.map { Entry.Note(it) }).sortedByDescending { it.at }
+    }
 
-    LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(contentPadding = padding) {
+        item { ConnectionPanel(cred, link, onRetry = model.connection::retry) }
         item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(cred.serverName, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        when (val l = link) {
-                            Link.Online -> "Conectado"
-                            Link.Connecting -> "Conectando…"
-                            Link.Offline -> "Desconectado"
-                            Link.Revoked -> "Despareado"
-                            is Link.Failed -> "Sem conexão: ${l.message}"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "${cred.host}:${cred.port}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (link is Link.Failed) {
-                        TextButton(onClick = model.connection::retry, contentPadding = PaddingValues(0.dp)) { Text("Tentar agora") }
-                    }
+            Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SendButton(R.drawable.ic_file, "Arquivo", enabled = !state.busy, Modifier.weight(1f)) { picker.launch(arrayOf("*/*")) }
+                SendButton(R.drawable.ic_clipboard, "Copiado", enabled = true, Modifier.weight(1f)) {
+                    val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+                    val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                    if (text.isNullOrBlank()) model.show("Nada copiado para enviar") else model.sendClipboard(text)
                 }
+                SendButton(R.drawable.ic_text, "Texto", enabled = true, Modifier.weight(1f)) { compose = "text" }
+                SendButton(R.drawable.ic_link, "Link", enabled = true, Modifier.weight(1f)) { compose = "link" }
             }
         }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !state.busy, modifier = Modifier.weight(1f)) {
-                        Text("Enviar arquivo")
-                    }
-                    FilledTonalButton(onClick = {
-                        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
-                        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
-                        if (text.isNullOrBlank()) model.show("Nada copiado para enviar") else model.sendClipboard(text)
-                    }, modifier = Modifier.weight(1f)) { Text("Enviar copiado") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { compose = "text" }, modifier = Modifier.weight(1f)) { Text("Escrever texto") }
-                    FilledTonalButton(onClick = { compose = "link" }, modifier = Modifier.weight(1f)) { Text("Enviar link") }
-                }
-            }
-        }
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(vertical = 8.dp)) {
+            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept)) {
+                if (!settings) {
+                    Text(
+                        "Mostrar ajustes",
+                        color = Console.move,
+                        modifier = Modifier.fillMaxWidth().clickable { settings = true }.padding(14.dp),
+                    )
+                } else {
                     SettingSwitch(
                         "Ficar conectado",
                         "Recebe do computador com a tela acesa, mesmo com o app fechado. O Android mostra um aviso fixo, que pode ser ocultado.",
                         keepConnected, model.connection::setKeepConnected,
                     )
+                    Seam()
                     SettingSwitch(
                         "Receber arquivos sem perguntar",
                         "Fotos vão para Imagens/Duplex e o resto para Downloads/Duplex.",
                         autoAccept, model.connection::setAutoAccept,
                     )
+                    Seam()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { settings = false }) { Text("Ocultar", color = Console.muted) }
+                        TextButton(onClick = onUnpair, colors = ButtonDefaults.textButtonColors(contentColor = Console.bad)) { Text("Desparear") }
+                    }
                 }
             }
         }
-        if (transfers.isNotEmpty()) {
-            item { Text("Transferências", style = MaterialTheme.typography.titleMedium) }
-            items(transfers, key = { "t" + it.id }) { TransferCard(it, model) }
-        }
-        if (activity.isNotEmpty()) {
-            item { Text("Atividade", style = MaterialTheme.typography.titleMedium) }
-            items(activity, key = { "a" + it.id }) { ActivityCard(it) }
-        }
-        if (transfers.isEmpty() && activity.isEmpty()) {
-            item {
-                Text(
-                    "Nada enviado ou recebido ainda. Em qualquer app, toque em Compartilhar e escolha Duplex.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        item {
+            Column(
+                Modifier.padding(top = 12.dp).fillMaxWidth().background(
+                    Console.panel,
+                    if (entries.isEmpty()) Console.panelShape else RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+                ),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text("REGISTRO", style = panelTitle, modifier = Modifier.weight(1f))
+                    if (entries.isNotEmpty()) Text(entries.size.toString(), style = panelTitle)
+                }
+                Seam()
+                if (entries.isEmpty()) {
+                    Text(
+                        "Nada passou por aqui ainda. Em qualquer app, toque em Compartilhar e escolha Duplex.",
+                        color = Console.muted,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
             }
         }
+        logItems(entries, model)
     }
 
     compose?.let { kind ->
@@ -339,19 +371,247 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     }
 }
 
+private fun summary(keepConnected: Boolean, autoAccept: Boolean) =
+    listOfNotNull("fixo".takeIf { keepConnected }, "aceite auto".takeIf { autoAccept }).joinToString(" · ").ifEmpty { "padrão" }
+
+@Composable
+private fun ConnectionPanel(cred: Credential, link: Link, onRetry: () -> Unit) {
+    val (word, tone) = when (link) {
+        Link.Online -> "conectado" to Console.ok
+        Link.Connecting -> "conectando…" to Console.wait
+        Link.Offline -> "fora · conecta com a tela acesa" to Console.muted
+        Link.Revoked -> "despareado no computador" to Console.bad
+        is Link.Failed -> "sem conexão · ${link.message}" to Console.wait
+    }
+    Panel("Conexão") {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                cred.serverName, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(8.dp).background(tone, CircleShape))
+                Text(word, style = monoSmall.copy(fontSize = 13.sp), color = tone, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("este celular", style = monoSmall, color = Console.muted)
+                Box(Modifier.weight(1f).height(2.dp).background(if (link == Link.Online) Console.ok else Console.seam, CircleShape))
+                Text("${cred.host}:${cred.port}", style = monoSmall, color = Console.muted)
+            }
+            if (link is Link.Failed) {
+                TextButton(onClick = onRetry, contentPadding = PaddingValues(0.dp)) { Text("Tentar agora", color = Console.move) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SendButton(icon: Int, label: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, modifier = modifier.height(64.dp),
+        shape = Console.controlShape, border = consoleBorder, colors = consoleButtonColors(),
+        contentPadding = PaddingValues(4.dp),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(label, fontSize = 12.sp, maxLines = 1)
+        }
+    }
+}
+
+private fun dayLabel(at: Long): String {
+    if (DateUtils.isToday(at)) return "HOJE"
+    if (DateUtils.isToday(at + DateUtils.DAY_IN_MILLIS)) return "ONTEM"
+    val c = Calendar.getInstance().apply { timeInMillis = at }
+    return "%02d/%02d/%d".format(c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1, c.get(Calendar.YEAR))
+}
+
+private fun LazyListScope.logItems(entries: List<Entry>, model: MainViewModel) {
+    var day: String? = null
+    entries.forEachIndexed { index, entry ->
+        val label = dayLabel(entry.at)
+        val newDay = label != day
+        day = label
+        item(key = entry.key) {
+            Column(
+                Modifier.fillMaxWidth().clip(
+                    RoundedCornerShape(
+                        bottomStart = if (index == entries.lastIndex) 8.dp else 0.dp, bottomEnd = if (index == entries.lastIndex) 8.dp else 0.dp,
+                    ),
+                ).background(Console.panel),
+            ) {
+                if (newDay) Text(label, style = panelTitle, modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 2.dp))
+                when (entry) {
+                    is Entry.File -> FileRow(entry.item, model)
+                    is Entry.Note -> NoteRow(entry.item)
+                }
+                if (index != entries.lastIndex) Seam(Modifier.padding(start = 14.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogRow(
+    at: Long, incoming: Boolean, lead: @Composable () -> Unit, title: String, detail: String, tone: Color,
+    size: String?, actions: @Composable () -> Unit, extra: (@Composable () -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(40.dp)) {
+            Text(DateFormat.getTimeFormat(context).format(at), style = monoSmall, color = Console.muted, maxLines = 1)
+            Icon(
+                painterResource(if (incoming) R.drawable.ic_in else R.drawable.ic_out),
+                contentDescription = if (incoming) "Recebido do computador" else "Enviado ao computador",
+                tint = if (incoming) Console.move else Console.muted,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        lead()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(detail, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (size != null) Text(size, style = monoSmall, color = Console.muted, maxLines = 1)
+            }
+            extra?.invoke()
+        }
+        actions()
+    }
+}
+
+@Composable
+private fun KindIcon(icon: Int) {
+    Box(Modifier.size(40.dp).background(Console.raised, Console.controlShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, tint = Console.muted, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun Thumbnail(uri: String, fallback: Int) {
+    val context = LocalContext.current
+    val bitmap by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, uri) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { context.contentResolver.loadThumbnail(Uri.parse(uri), android.util.Size(160, 160), null) }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image == null) {
+        KindIcon(fallback)
+    } else {
+        androidx.compose.foundation.Image(
+            image.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(40.dp).clip(Console.controlShape),
+        )
+    }
+}
+
+
+
+@Composable
+private fun Action(icon: Int, description: String, tint: Color = Console.muted, onClick: () -> Unit) {
+    IconButton(onClick = onClick) { Icon(painterResource(icon), contentDescription = description, tint = tint, modifier = Modifier.size(20.dp)) }
+}
+
+@Composable
+private fun FileRow(item: TransferItem, model: MainViewModel) {
+    val context = LocalContext.current
+    val visual = item.mime.startsWith("image/") || item.mime.startsWith("video/")
+    val (detail, tone) = describe(item)
+    LogRow(
+        at = item.at, incoming = item.incoming,
+        lead = {
+            if (item.state == TransferState.DONE && item.location != null && visual) Thumbnail(item.location, R.drawable.ic_image)
+            else KindIcon(if (visual) R.drawable.ic_image else R.drawable.ic_file)
+        },
+        title = item.name, detail = detail, tone = tone,
+        size = Formatter.formatShortFileSize(context, item.size),
+        actions = {
+            when {
+                item.incoming && item.state == TransferState.OFFERED -> Row {
+                    Action(R.drawable.ic_close, "Recusar") { model.reject(item.id) }
+                    TextButton(onClick = { model.accept(item.id) }) { Text("Aceitar", color = Console.move) }
+                }
+                !item.state.finished -> Action(R.drawable.ic_close, "Cancelar") { model.cancel(item.id) }
+                item.state == TransferState.DONE && item.location != null ->
+                    Action(R.drawable.ic_open, "Abrir") { openFile(context, Uri.parse(item.location), item.mime) }
+            }
+        },
+        extra = if (item.state == TransferState.TRANSFERRING && item.size > 0) {
+            {
+                LinearProgressIndicator(
+                    progress = { (item.transferred.toFloat() / item.size).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(3.dp),
+                    color = Console.move, trackColor = Console.seam, drawStopIndicator = {},
+                )
+            }
+        } else null,
+    )
+}
+
+private fun describe(item: TransferItem): Pair<String, Color> = when (item.state) {
+    TransferState.OFFERED -> (if (item.incoming) "Aguardando seu aceite" else "Esperando o computador") to Console.wait
+    TransferState.ACCEPTED -> "Aceito" to Console.move
+    TransferState.TRANSFERRING -> (if (item.incoming) "Recebendo" else "Enviando") to Console.move
+    TransferState.DONE -> (if (!item.incoming) "Entregue" else if (item.mime.startsWith("image/") || item.mime.startsWith("video/")) "Imagens/Duplex" else "Downloads/Duplex") to Console.muted
+    TransferState.REJECTED -> "Recusado" to Console.muted
+    TransferState.CANCELLED -> "Cancelado" to Console.muted
+    TransferState.FAILED -> when (item.code) {
+        "bad_hash", "bad_size" -> "Falhou · chegou diferente"
+        "no_space" -> "Falhou · sem espaço"
+        "too_large" -> "Falhou · grande demais"
+        else -> "Falhou"
+    } to Console.bad
+}
+
+@Composable
+private fun NoteRow(item: Activity) {
+    val context = LocalContext.current
+    val isLink = item.kind == "link"
+    val title = if (isLink) Uri.parse(item.content).host ?: item.content else item.content.replace(Regex("\\s+"), " ")
+    val status = when {
+        item.incoming -> "Copiado aqui"
+        item.delivered -> "Entregue"
+        else -> "Esperando o computador"
+    }
+    LogRow(
+        at = item.at, incoming = item.incoming,
+        lead = { KindIcon(if (isLink) R.drawable.ic_link else R.drawable.ic_text) },
+        title = title,
+        detail = if (isLink) "$status · ${item.content}" else status,
+        tone = if (!item.incoming && !item.delivered) Console.wait else Console.muted,
+        size = null,
+        actions = {
+            if (isLink) Action(R.drawable.ic_open, "Abrir link") { openLink(context, item.content) }
+            else Action(R.drawable.ic_copy, "Copiar") { copyToClipboard(context, item.content) }
+        },
+    )
+}
+
 @Composable
 private fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title)
+            Text(detail, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = Console.muted)
         }
         Spacer(Modifier.width(16.dp))
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(
+            checked = checked, onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Console.primary, checkedThumbColor = Color.White, checkedBorderColor = Console.primaryEdge,
+                uncheckedTrackColor = Console.raised, uncheckedThumbColor = Console.muted, uncheckedBorderColor = Console.seam,
+            ),
+        )
     }
 }
 
@@ -361,6 +621,7 @@ private fun ComposeDialog(kind: String, onDismiss: () -> Unit, onSend: (String) 
     val isLink = kind == "link"
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Console.raised,
         title = { Text(if (isLink) "Enviar link" else "Enviar texto") },
         text = {
             OutlinedTextField(
@@ -371,6 +632,7 @@ private fun ComposeDialog(kind: String, onDismiss: () -> Unit, onSend: (String) 
                 placeholder = { Text(if (isLink) "https://" else "Texto") },
                 keyboardOptions = KeyboardOptions(keyboardType = if (isLink) KeyboardType.Uri else KeyboardType.Text),
                 modifier = Modifier.fillMaxWidth(),
+                shape = Console.controlShape,
             )
         },
         confirmButton = {
@@ -381,80 +643,6 @@ private fun ComposeDialog(kind: String, onDismiss: () -> Unit, onSend: (String) 
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
-}
-
-@Composable
-private fun TransferCard(item: TransferItem, model: MainViewModel) {
-    val context = LocalContext.current
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                (if (item.incoming) "Recebendo " else "Enviando ") + item.name,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val size = Formatter.formatShortFileSize(context, item.size)
-            Text("${describe(item)} · $size", style = MaterialTheme.typography.bodySmall)
-            if (item.state == TransferState.TRANSFERRING && item.size > 0) {
-                LinearProgressIndicator(
-                    progress = { (item.transferred.toFloat() / item.size).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                when {
-                    item.incoming && item.state == TransferState.OFFERED -> {
-                        Button(onClick = { model.accept(item.id) }) { Text("Aceitar") }
-                        OutlinedButton(onClick = { model.reject(item.id) }) { Text("Recusar") }
-                    }
-                    !item.state.finished -> OutlinedButton(onClick = { model.cancel(item.id) }) { Text("Cancelar") }
-                    item.state == TransferState.DONE && item.location != null -> {
-                        OutlinedButton(onClick = { openFile(context, Uri.parse(item.location), item.mime) }) { Text("Abrir") }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun describe(item: TransferItem): String = when (item.state) {
-    TransferState.OFFERED -> if (item.incoming) "Aguardando seu aceite" else "Aguardando aceite no computador"
-    TransferState.ACCEPTED -> "Aceito"
-    TransferState.TRANSFERRING -> "Transferindo"
-    TransferState.DONE -> if (!item.incoming) "Enviado" else if (item.mime.startsWith("image/") || item.mime.startsWith("video/")) "Salvo em Imagens/Duplex" else "Salvo em Downloads/Duplex"
-    TransferState.REJECTED -> "Recusado"
-    TransferState.CANCELLED -> "Cancelado"
-    TransferState.FAILED -> when (item.code) {
-        "bad_hash", "bad_size" -> "Falhou: o arquivo chegou diferente"
-        "no_space" -> "Falhou: sem espaço"
-        "too_large" -> "Falhou: grande demais"
-        else -> "Falhou"
-    }
-}
-
-@Composable
-private fun ActivityCard(item: Activity) {
-    val context = LocalContext.current
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(item.content, style = MaterialTheme.typography.bodyLarge, maxLines = 6, overflow = TextOverflow.Ellipsis)
-            val status = when {
-                item.incoming -> "Recebido"
-                item.delivered -> "Entregue"
-                else -> "Aguardando o computador"
-            }
-            val ago = DateUtils.getRelativeTimeSpanString(item.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-            Text("$status · $ago", style = MaterialTheme.typography.bodySmall)
-            Row {
-                TextButton(onClick = { copyToClipboard(context, item.content) }, contentPadding = PaddingValues(0.dp)) { Text("Copiar") }
-                if (item.kind == "link") {
-                    Spacer(Modifier.width(16.dp))
-                    TextButton(onClick = { openLink(context, item.content) }, contentPadding = PaddingValues(0.dp)) { Text("Abrir") }
-                }
-            }
-        }
-    }
 }
 
 // Only http(s) links reach here (the protocol rejects other schemes), and only on an explicit tap.
