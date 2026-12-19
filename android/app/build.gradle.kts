@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.shovelcheco2.duplex"
         minSdk = 34
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     // Release key lives outside the repo (~/.gradle/gradle.properties); without it the debug key is used.
