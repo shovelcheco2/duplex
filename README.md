@@ -107,6 +107,15 @@ Os dois mostram o mesmo painel: o aparelho do outro lado, se está conectado e o
 | `transfers`, `accept ID`, `reject ID`, `cancel ID` | lista e controla transferências |
 | `revoke ID` | remove um pareamento |
 
+### Outros apps
+
+Outros apps, como o [Nexo](https://github.com/shovelcheco2/nexo), mandam arquivos, textos e links ao celular pelo D-Bus de sessão, no objeto `/io/github/shovelcheco2/Duplex/Share` do nome `io.github.shovelcheco2.Duplex.Service`, interface `io.github.shovelcheco2.Duplex.Share1`. Essa interface é estável; a que a janela usa pode mudar. O celular continua pedindo o aceite de cada arquivo, salvo se você ligou o aceite automático, e quem chama não vê credencial nem onde o arquivo foi salvo. Detalhes em [protocol/share1.md](protocol/share1.md).
+
+```sh
+gdbus call --session -d io.github.shovelcheco2.Duplex.Service -o /io/github/shovelcheco2/Duplex/Share \
+    -m io.github.shovelcheco2.Duplex.Share1.SendFiles "['file:///caminho/foto.jpg']" "" "{}"
+```
+
 ## Privacidade
 
 - Nada sai da rede local. Não há conta, servidor ou telemetria.

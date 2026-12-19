@@ -246,14 +246,16 @@ class Transfers:
             raise KeyError(transfer_id)
         return item
 
-    async def offer_file(self, device_id: str, path: Path, offer: Callable[[str, str], Awaitable[None]]) -> Transfer:
+    async def offer_file(
+        self, device_id: str, path: Path, offer: Callable[[str, str], Awaitable[None]], transfer_id: str | None = None
+    ) -> Transfer:
         path = Path(path)
         st = await asyncio.to_thread(path.stat)
         if not path.is_file():
             raise IsADirectoryError(str(path))
         sha = await asyncio.to_thread(file_sha256, path)
         mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        transfer_id = str(uuid.uuid4())
+        transfer_id = transfer_id or str(uuid.uuid4())
         payload = {"transfer_id": transfer_id, "name": path.name, "size": st.st_size, "sha256": sha, "mime": mime}
         raw = protocol.build("transfer.offer", payload)
         protocol.parse(raw)

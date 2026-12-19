@@ -235,9 +235,9 @@ class Hub:
         if await self._deliver(device_id, protocol.build("clipboard.set", {"text": text})):
             self._clipboard_sent.add(device_id)
 
-    async def send_file(self, device_id: str, path: Path) -> Transfer:
+    async def send_file(self, device_id: str, path: Path, transfer_id: str | None = None) -> Transfer:
         self._require_paired(device_id)
-        return await self.transfers.offer_file(device_id, path, self._queue)
+        return await self.transfers.offer_file(device_id, path, self._queue, transfer_id)
 
     def _require_paired(self, device_id: str) -> None:
         if not self.store.exists(device_id):

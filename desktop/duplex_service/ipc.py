@@ -5,6 +5,7 @@ from pathlib import Path
 from gi.repository import Gio, GLib
 
 from . import protocol
+from .share import Share
 from .service import NotListening, Service
 from .store import Activity, Transfer
 
@@ -118,8 +119,10 @@ class Ipc:
             OBJECT_PATH, node.interfaces[0], self._on_call, None, None
         )
         self.hub.subscribe(self._on_event)
+        self.share = Share(self.hub, connection)
 
     def close(self) -> None:
+        self.share.close()
         if self._owner:
             Gio.bus_unown_name(self._owner)
             self._owner = 0

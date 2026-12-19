@@ -90,14 +90,12 @@ def _check_status(payload: dict) -> bool:
     )
 
 
+def valid_text(value: object) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= MAX_TEXT_LENGTH and _utf8_length(value) is not None
+
+
 def _check_text(payload: dict) -> bool:
-    text = payload.get("text")
-    return (
-        payload.keys() == {"text"}
-        and isinstance(text, str)
-        and 0 < len(text) <= MAX_TEXT_LENGTH
-        and _utf8_length(text) is not None
-    )
+    return payload.keys() == {"text"} and valid_text(payload["text"])
 
 
 def _check_link(payload: dict) -> bool:
