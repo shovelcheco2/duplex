@@ -18,7 +18,8 @@ import java.io.OutputStream
 class MediaStoreSink(private val resolver: ContentResolver) : Sink {
     override fun create(name: String, mime: String): Sink.Pending {
         val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            // A leading dot would hide the file in Downloads.
+            put(MediaStore.Downloads.DISPLAY_NAME, name.trimStart('.', ' ').ifEmpty { "arquivo" })
             put(MediaStore.Downloads.MIME_TYPE, mime)
             put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Duplex")
             put(MediaStore.Downloads.IS_PENDING, 1)
