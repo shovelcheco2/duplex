@@ -104,9 +104,24 @@ class Connection(private val app: Application) {
         }
     }
 
+    private val discovery = Discovery(app)
+
+    /** Saved only after the pinned connection opened at the new address. */
+    private suspend fun moveTo(cred: Credential, address: Address) {
+        if (_credential.value?.deviceId != cred.deviceId) return
+        val updated = cred.copy(host = address.host, port = address.port)
+        withContext(Dispatchers.IO) { store.save(updated) }
+        _credential.value = updated
+    }
+
     private fun attach(cred: Credential) {
         phone.value?.stop()
-        phone.value = Phone(cred, deviceName, sink, scope, autoAccept = { _autoAccept.value })
+        phone.value = Phone(
+            cred, deviceName, sink, scope,
+            autoAccept = { _autoAccept.value },
+            locate = discovery::find,
+            onMoved = { address -> scope.launch { moveTo(cred, address) } },
+        )
         Shortcuts.publish(app, cred.serverName)
         refresh()
     }

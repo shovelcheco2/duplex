@@ -117,7 +117,13 @@ class Phone(
     base: OkHttpClient = OkHttpClient(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val autoAccept: () -> Boolean = { false },
+    private val locate: suspend (ByteArray, Address) -> Address? = { _, _ -> null },
+    private val onMoved: (Address) -> Unit = {},
 ) {
+    // Starts at the paired address; discovery may move it when the computer's IP changes.
+    @Volatile private var address = Address(credential.host, credential.port)
+    @Volatile private var moved = false
+
     private val http = base.newBuilder()
         .pinnedTo(credential.fingerprint)
         .pingInterval(25, TimeUnit.SECONDS)
@@ -161,7 +167,7 @@ class Phone(
         builder.header("Authorization", "Bearer ${credential.deviceId}.${credential.token}")
 
     private fun url(path: String) =
-        okhttp3.HttpUrl.Builder().scheme("https").host(credential.host).port(credential.port).encodedPath(path).build()
+        okhttp3.HttpUrl.Builder().scheme("https").host(address.host).port(address.port).encodedPath(path).build()
 
     fun start() {
         if (runner?.isActive == true || _link.value == Link.Revoked) return
@@ -188,6 +194,14 @@ class Phone(
             lock.withLock { failOpenTransfers() }
             _link.value = outcome
             if (outcome == Link.Revoked) return
+            // Searching costs a few seconds of multicast; with the computer off, do it only now and then.
+            if (failures in 1..4 || failures % 4 == 0) {
+                locate(credential.fingerprint, address)?.let {
+                    address = it
+                    moved = true
+                    continue
+                }
+            }
             val wait = RECONNECT_DELAYS[minOf(failures, RECONNECT_DELAYS.lastIndex)]
             failures++
             delay(wait)
@@ -236,6 +250,10 @@ class Phone(
         when (msg.type) {
             "hello" -> {
                 failures = 0
+                if (moved) {
+                    moved = false
+                    onMoved(address)
+                }
                 _link.value = Link.Online
                 lastStatus?.let { ws.send(statusMessage(it)) }
                 outbox.values.forEach { ws.send(it) }

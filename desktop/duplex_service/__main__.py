@@ -10,7 +10,7 @@ from pathlib import Path
 from gi.events import GLibEventLoop
 from gi.repository import Gio, GLib
 
-from . import client, ipc, notify
+from . import client, discovery, ipc, notify
 from .pairing import parse_uri
 from .service import DEFAULT_PORT, Service
 
@@ -33,6 +33,7 @@ async def _serve(args) -> None:
         await service.stop()
         sys.exit(str(e))
     notifier = notify.Notifier(service.hub, exported.connection)
+    announcer = discovery.Announcer(service)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -41,6 +42,7 @@ async def _serve(args) -> None:
     try:
         await stop.wait()
     finally:
+        announcer.close()
         notifier.close()
         exported.close()
         await service.stop()
