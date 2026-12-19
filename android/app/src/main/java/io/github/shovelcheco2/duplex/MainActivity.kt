@@ -250,9 +250,8 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(cred.serverName, style = MaterialTheme.typography.titleLarge)
-                    Text("${cred.host}:${cred.port}", style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(cred.serverName, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         when (val l = link) {
                             Link.Online -> "Conectado"
@@ -264,6 +263,11 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        "${cred.host}:${cred.port}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     if (link is Link.Failed) {
                         TextButton(onClick = model.connection::retry, contentPadding = PaddingValues(0.dp)) { Text("Tentar agora") }
                     }
@@ -271,15 +275,21 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
             }
         }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !state.busy) { Text("Enviar arquivo") }
-                FilledTonalButton(onClick = {
-                    val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
-                    val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
-                    if (text.isNullOrBlank()) model.show("Nada copiado para enviar") else model.sendClipboard(text)
-                }) { Text("Enviar copiado") }
-                FilledTonalButton(onClick = { compose = "text" }) { Text("Enviar texto") }
-                FilledTonalButton(onClick = { compose = "link" }) { Text("Enviar link") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !state.busy, modifier = Modifier.weight(1f)) {
+                        Text("Enviar arquivo")
+                    }
+                    FilledTonalButton(onClick = {
+                        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+                        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                        if (text.isNullOrBlank()) model.show("Nada copiado para enviar") else model.sendClipboard(text)
+                    }, modifier = Modifier.weight(1f)) { Text("Enviar copiado") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { compose = "text" }, modifier = Modifier.weight(1f)) { Text("Escrever texto") }
+                    FilledTonalButton(onClick = { compose = "link" }, modifier = Modifier.weight(1f)) { Text("Enviar link") }
+                }
             }
         }
         item {

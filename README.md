@@ -10,14 +10,13 @@ O computador roda um serviço pequeno e um app GTK 4 com libadwaita. O celular r
 
 ![Janela do Duplex com o celular conectado, botões de envio, uma transferência concluída e a lista de textos e links recebidos](docs/janela.png)
 
-- Parear por QR code, sem criar conta, com aceite no computador
-- Enviar arquivos, textos e links do celular para o computador, inclusive pelo menu Compartilhar do Android
-- Enviar arquivos, textos e links do computador para o celular
-- Aceitar ou recusar cada arquivo antes de ele ser gravado
-- Ver progresso, cancelar e saber se a transferência terminou ou falhou
-- Ver a bateria do celular e se ele está conectado
-- Copiar um texto recebido ou abrir um link só quando quiser
-- Pausar o serviço e desparear por qualquer um dos lados
+- Parear uma vez por QR code, sem criar conta
+- Copiar no computador e colar no celular, e vice-versa
+- Mandar fotos pelo menu Compartilhar do Android direto para o computador, sem abrir o app
+- Fotos e vídeos recebidos em Imagens/Duplex, nos dois lados; o resto em Downloads
+- Receber do computador com o app fechado, com notificação para abrir ou mostrar na pasta
+- Ver a bateria do celular no computador
+- Desparear por qualquer um dos lados
 
 ## Instalação
 
@@ -50,7 +49,9 @@ Detalhes em [docs/compatibility.md](docs/compatibility.md).
 
 ### Limitações
 
-- O celular só fica conectado com o app aberto. Fechou o app, a sessão cai e volta quando ele abrir de novo.
+- Para receber com o app fechado, o Android exige um aviso fixo de "Ficar conectado". Ele fica na prioridade mais baixa e dá para desligar a opção no app.
+- O Android não deixa nenhum app ler o que você copia no celular em segundo plano. No sentido celular → computador, use o bloco **Enviar copiado** das configurações rápidas, o botão no app ou Compartilhar → Duplex.
+- A área de transferência comum no computador vem de uma extensão pequena do GNOME Shell, que o instalador ativa. Ela passa a funcionar no login seguinte. Conteúdo marcado como senha por gerenciadores de senha não sai do computador.
 - Só a rede local. Conexão de qualquer lugar está no planejamento futuro.
 - Se houver firewall no computador, libere a porta 41730 para a sua rede, por exemplo: `sudo ufw allow from 192.168.0.0/16 to any port 41730 proto tcp`.
 
@@ -62,11 +63,11 @@ No computador, abra o Duplex e clique em **Parear celular**. No celular, abra o 
 
 ### Enviar e receber
 
-No computador, use **Enviar arquivo**, **Enviar texto** ou **Enviar link**. Ao chegar, o celular pede para aceitar o arquivo, que vai para a pasta Downloads.
+- **Fotos e arquivos do celular:** em qualquer app, Compartilhar → **Duplex** (ou o atalho com o nome do computador na linha de cima). O arquivo vai direto, sem abrir o app.
+- **Copiar e colar:** copiou no computador, cola no celular. No celular, copie e toque no bloco **Enviar copiado** nas configurações rápidas (adicione-o pelo lápis do painel). Texto ou link compartilhado também já cai na área de transferência do computador.
+- **Do computador:** **Enviar arquivo**, **Enviar texto** ou **Enviar link** na janela.
 
-No celular, use os botões da tela ou o menu **Compartilhar** de outro app e escolha **Enviar ao computador**. Arquivos que chegam no computador esperam o aceite na lista de transferências e vão para a pasta configurada nas Preferências (Downloads por padrão). Um arquivo nunca substitui outro com o mesmo nome: o Duplex acrescenta um número.
-
-Textos e links recebidos ficam em **Atividade**, com botões para copiar e abrir.
+Fotos e vídeos vão para Imagens/Duplex e o resto para Downloads (no celular, Downloads/Duplex). Por padrão, arquivos do aparelho pareado entram sem pedir aceite; dá para mudar nas Preferências e no app. Um arquivo nunca substitui outro com o mesmo nome: o Duplex acrescenta um número.
 
 ### Atalhos
 
@@ -88,6 +89,7 @@ Textos e links recebidos ficam em **Atividade**, com botões para copiar e abrir
 | `status` | estado do serviço e dos aparelhos |
 | `pair` | mostra o QR no terminal e pergunta o aceite |
 | `send-text ID TEXTO`, `send-link ID URL`, `send-file ID ARQUIVO` | envia ao celular |
+| `clip [TEXTO]` | põe o texto (ou a entrada) na área de transferência do celular |
 | `transfers`, `accept ID`, `reject ID`, `cancel ID` | lista e controla transferências |
 | `revoke ID` | remove um pareamento |
 

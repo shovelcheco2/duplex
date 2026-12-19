@@ -33,12 +33,18 @@ O certificado vale 20 anos. Para trocá-lo, apague `~/.local/share/duplex/identi
 
 ## Recebimento de arquivos
 
-- Nada é gravado sem aceite do usuário naquele lado.
+- Por padrão, arquivos de um aparelho já pareado são gravados sem pedir aceite, como entre aparelhos da mesma conta. A opção fica nas Preferências e no app. Aparelhos não pareados nem conseguem abrir a sessão.
 - O nome vindo do outro aparelho é metadado não confiável. O protocolo recusa separadores, `..`, caracteres de controle e de formatação, e mais de 255 bytes. O desktop ainda tira pontos e espaços do começo e grava pelo descritor da pasta (`openat`), com `O_NOFOLLOW`, sem seguir links simbólicos.
 - O arquivo vai para um `.part` com modo 600 e só ganha o nome final depois de conferir tamanho e SHA-256. O nome final é reservado com `O_EXCL`, então um arquivo existente nunca é substituído.
 - Antes de aceitar, o desktop confere o espaço livre e o limite de tamanho (16 GiB). Disco cheio no meio apaga o `.part` e marca a transferência como falha.
 - Só o aparelho envolvido acessa o conteúdo de uma transferência; para outro, a resposta é `404`.
 - Arquivos recebidos nunca são abertos automaticamente. Links só abrem com um clique, e só `http` e `https` passam pela validação.
+
+## Área de transferência
+
+- A extensão do GNOME Shell manda ao celular o texto copiado no computador. Ela ignora conteúdo com o marcador de senha dos gerenciadores de senha, listas de arquivos e textos acima de 16 000 caracteres, e não lê nada se o serviço estiver parado.
+- O que chega por `clipboard.set` não entra no histórico nem no log.
+- No Android, o texto só é lido da área de transferência quando o usuário toca em **Enviar copiado**.
 
 ## Limitações conhecidas
 

@@ -1,4 +1,5 @@
 import datetime
+from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
@@ -38,6 +39,11 @@ def _parse_time(value: str | None) -> datetime.datetime | None:
         return datetime.datetime.fromisoformat(value)
     except ValueError:
         return None
+
+
+def _home_relative(path: str) -> str:
+    home = str(Path.home())
+    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
 def relative_time(value: str | None) -> str:
@@ -284,11 +290,16 @@ class Window(Adw.ApplicationWindow):
         charging = device.get("charging", False)
         read_at = _parse_time(device.get("status_at"))
         stale = read_at is None or datetime.datetime.now(datetime.timezone.utc) - read_at > STALE_AFTER
-        text = f"{level}%" + (" ⚡" if charging else "")
-        label = Gtk.Label(label=text, css_classes=["numeric"] + (["dim-label"] if stale or not device["connected"] else []))
-        tooltip = "Carregando" if charging else "Bateria"
-        label.set_tooltip_text(f"{tooltip}, lido {relative_time(device.get('status_at'))}")
-        return label
+        step = min(100, round(level / 10) * 10)
+        icon = f"battery-level-{step}-charging-symbolic" if charging else f"battery-level-{step}-symbolic"
+        box = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
+        if stale or not device["connected"]:
+            box.add_css_class("dim-label")
+        box.append(Gtk.Image(icon_name=icon, accessible_role=Gtk.AccessibleRole.PRESENTATION))
+        box.append(Gtk.Label(label=f"{level}%", css_classes=["numeric"]))
+        state = "carregando" if charging else "bateria"
+        box.set_tooltip_text(f"{level}%, {state}, lido {relative_time(device.get('status_at'))}")
+        return box
 
     def _render_activity(self) -> None:
         for row in self._activity_rows:
@@ -563,34 +574,44 @@ class Window(Adw.ApplicationWindow):
         self.toast("Celular pareado" if accepted else "Pareamento recusado")
 
 
+    def _folder_row(self, title: str, key: str, method: str) -> Adw.ActionRow:
+        row = Adw.ActionRow(title=title, subtitle=GLib.markup_escape_text(_home_relative(self.state.get(key, ""))))
+        choose = Gtk.Button(label="Escolher…", valign=Gtk.Align.CENTER)
+        row.add_suffix(choose)
+        row.set_activatable_widget(choose)
+
+        def chosen(dlg, result):
+            try:
+                path = dlg.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return
+            self._call(method, "s", path, done=lambda _r: row.set_subtitle(GLib.markup_escape_text(_home_relative(path))))
+
+        def pick(_b):
+            dialog = Gtk.FileDialog(title=title)
+            current = self.state.get(key)
+            if current and Path(current).is_dir():
+                dialog.set_initial_folder(Gio.File.new_for_path(current))
+            dialog.select_folder(self, None, chosen)
+
+        choose.connect("clicked", pick)
+        return row
+
     def _show_preferences(self) -> None:
         prefs = Adw.PreferencesDialog()
         page = Adw.PreferencesPage()
         prefs.add(page)
 
         group = Adw.PreferencesGroup(title="Recebimento")
-        folder = Adw.ActionRow(title="Pasta de downloads", subtitle=GLib.markup_escape_text(self.state.get("download_dir", "")))
-        choose = Gtk.Button(label="Escolher…", valign=Gtk.Align.CENTER)
-        folder.add_suffix(choose)
-        folder.set_activatable_widget(choose)
-
-        def pick(_b):
-            dialog = Gtk.FileDialog(title="Pasta para arquivos recebidos")
-            current = self.state.get("download_dir")
-            if current:
-                dialog.set_initial_folder(Gio.File.new_for_path(current))
-
-            def chosen(dlg, result):
-                try:
-                    path = dlg.select_folder_finish(result).get_path()
-                except GLib.Error:
-                    return
-                self._call("SetDownloadDir", "s", path, done=lambda _r: folder.set_subtitle(GLib.markup_escape_text(path)))
-
-            dialog.select_folder(self, None, chosen)
-
-        choose.connect("clicked", pick)
-        group.add(folder)
+        auto = Adw.SwitchRow(
+            title="Receber arquivos sem perguntar",
+            subtitle="Salva o que vem do celular pareado sem esperar o aceite",
+        )
+        auto.set_active(self.state.get("auto_accept", True))
+        auto.connect("notify::active", lambda row, _p: self._call("SetAutoAccept", "b", row.get_active()))
+        group.add(auto)
+        group.add(self._folder_row("Fotos e vídeos", "pictures_dir", "SetPicturesDir"))
+        group.add(self._folder_row("Outros arquivos", "download_dir", "SetDownloadDir"))
         page.add(group)
 
         group = Adw.PreferencesGroup(title="Serviço")
