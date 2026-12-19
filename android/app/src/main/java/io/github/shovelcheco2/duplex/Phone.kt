@@ -265,6 +265,11 @@ class Phone(
                 _link.value = Link.Online
                 lastStatus?.let { ws.send(statusMessage(it)) }
                 outbox.values.forEach { ws.send(it) }
+                // An offer that arrived just as the link dropped was acked but never accepted.
+                if (autoAccept()) {
+                    _transfers.value.filter { it.incoming && it.state == TransferState.OFFERED }
+                        .forEach { runCatching { acceptLocked(it.id) } }
+                }
             }
             "ping" -> ws.send(Protocol.build("pong", JSONObject().put("re", msg.id)))
             "ack" -> acknowledged(msg.payload.getString("re"))
