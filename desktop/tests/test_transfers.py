@@ -366,3 +366,23 @@ def test_revoke_forgets_transfers(tmp_path):
             assert server.hub.transfers.list() == [] and server.store.transfers() == []
 
     run(scenario())
+
+
+@pytest.mark.parametrize(("offered", "stored"), [(".bashrc", "bashrc"), (" . oculto.txt", "oculto.txt"), ("...", "arquivo")])
+def test_received_names_are_never_hidden(offered, stored):
+    from duplex_service.transfers import visible_name
+
+    assert visible_name(offered) == stored
+
+
+def test_hidden_name_is_stored_visible(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            target = downloads(server, tmp_path)
+            cred = await paired(server, port)
+            async with connected(port, cred) as ws:
+                transfer_id = await offer_and_accept(server, ws, b"alias rm=x\n", name=".bashrc")
+                assert (await put(port, cred, transfer_id, b"alias rm=x\n"))[0] == 204
+            assert sorted(p.name for p in target.iterdir()) == ["bashrc"]
+
+    run(scenario())

@@ -40,7 +40,13 @@ def _umask() -> int:
     return mask
 
 
+def visible_name(name: str) -> str:
+    # A leading dot would hide the file, and a name like ".bashrc" in Downloads is a trap.
+    return name.lstrip(". ") or "arquivo"
+
+
 def _candidates(name: str):
+    name = visible_name(name)
     yield name
     stem, dot, ext = name.rpartition(".")
     if not stem:
