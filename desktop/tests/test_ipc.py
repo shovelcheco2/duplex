@@ -97,8 +97,8 @@ def test_pairing_and_text_through_dbus(tmp_path, bus):
                 await ws.send_str(protocol.build("clipboard.set", {"text": "do celular"}))
                 assert await wait_signal(signals, "ClipboardReceived") == ("do celular",)
 
-            with pytest.raises(GLib.Error, match="NotConnected"):
-                await call(bus, "SendText", "ss", cred.device_id, "de novo")
+            with pytest.raises(GLib.Error, match="NotFound"):
+                await call(bus, "SendText", "ss", "00000000-0000-4000-8000-000000000000", "ninguém")
             with pytest.raises(GLib.Error, match="NotFound"):
                 await call(bus, "AcceptTransfer", "s", "00000000-0000-4000-8000-000000000000")
 

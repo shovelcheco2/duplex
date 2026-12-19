@@ -7,8 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
@@ -299,20 +297,8 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
                 Column(Modifier.padding(vertical = 8.dp)) {
                     SettingSwitch(
                         "Ficar conectado",
-                        "Recebe do computador com o app fechado. O Android mostra um aviso fixo, que pode ser ocultado.",
-                        keepConnected,
-                        { enabled ->
-                            model.connection.setKeepConnected(enabled)
-                            // Without the exemption, Doze cuts the network for minutes at a time.
-                            val power = context.getSystemService(PowerManager::class.java)
-                            if (enabled && !power.isIgnoringBatteryOptimizations(context.packageName)) {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
-                                    )
-                                }
-                            }
-                        },
+                        "Recebe do computador com a tela acesa, mesmo com o app fechado. O Android mostra um aviso fixo, que pode ser ocultado.",
+                        keepConnected, model.connection::setKeepConnected,
                     )
                     SettingSwitch(
                         "Receber arquivos sem perguntar",

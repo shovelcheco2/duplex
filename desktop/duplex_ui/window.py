@@ -152,7 +152,7 @@ class Window(Adw.ApplicationWindow):
             row.set_action_name(action)
             self.actions_group.add(row)
         self.actions_hint = Gtk.Label(
-            label="O celular precisa estar com o Duplex aberto para receber.",
+            label="O celular recebe quando a tela acender.",
             css_classes=["dim-label", "caption"], wrap=True, xalign=0,
         )
         self.transfers_group = Adw.PreferencesGroup(title="Transferências")
@@ -277,8 +277,8 @@ class Window(Adw.ApplicationWindow):
             group.add(row)
             self._device_rows.append(row)
         connected = any(d["connected"] for d in self.devices)
-        self.actions_group.set_sensitive(connected)
-        self.actions_hint.set_visible(not connected)
+        self.actions_group.set_sensitive(bool(self.devices))
+        self.actions_hint.set_visible(bool(self.devices) and not connected)
 
     def _device_subtitle(self, device: dict) -> str:
         if device["connected"]:
@@ -384,15 +384,14 @@ class Window(Adw.ApplicationWindow):
     def _show_in_folder(self, path: str) -> None:
         Gtk.FileLauncher(file=Gio.File.new_for_path(path)).open_containing_folder(self, None, None)
 
-    def _connected_device(self) -> dict | None:
-        for device in self.devices:
-            if device["connected"]:
-                return device
-        self.toast("O celular não está conectado")
-        return None
+    def _target_device(self) -> dict | None:
+        if not self.devices:
+            self.toast("Nenhum celular pareado")
+            return None
+        return next((d for d in self.devices if d["connected"]), self.devices[0])
 
     def _send_file(self) -> None:
-        device = self._connected_device()
+        device = self._target_device()
         if device is None:
             return
         dialog = Gtk.FileDialog(title="Enviar para o celular")
@@ -412,7 +411,7 @@ class Window(Adw.ApplicationWindow):
         dialog.open_multiple(self, None, chosen)
 
     def _send_prompt(self, kind: str) -> None:
-        device = self._connected_device()
+        device = self._target_device()
         if device is None:
             return
         dialog = Adw.AlertDialog(heading="Enviar texto" if kind == "text" else "Enviar link")

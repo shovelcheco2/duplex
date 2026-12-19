@@ -6,7 +6,7 @@ from helpers import connected, paired, receive, run, running
 from yarl import URL
 
 from duplex_service import protocol
-from duplex_service.hub import WS_CLOSE_REPLACED, WS_CLOSE_REVOKED, NotConnected
+from duplex_service.hub import WS_CLOSE_REPLACED, WS_CLOSE_REVOKED
 from duplex_service.store import DeviceStore
 
 
@@ -94,19 +94,33 @@ def test_link_to_phone_is_resent_until_acked(tmp_path):
     run(scenario())
 
 
-def test_send_requires_connection_and_valid_content(tmp_path):
+def test_send_waits_for_the_phone_and_checks_content(tmp_path):
     async def scenario():
         async with running(tmp_path) as (server, port):
             cred = await paired(server, port)
-            with pytest.raises(NotConnected):
-                await server.hub.send_text(cred.device_id, "oi")
+            with pytest.raises(KeyError):
+                await server.hub.send_text("00000000-0000-4000-8000-000000000000", "oi")
+            queued = await server.hub.send_text(cred.device_id, "oi")
+            assert await server.hub.send_clipboard("copiado antes") == 1
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                got = [await receive(ws) for _ in range(3)]
+                assert [m.type for m in got] == ["hello", "text.offer", "clipboard.set"]
+                assert got[1].id == queued.id and got[2].payload == {"text": "copiado antes"}
+                await ws.send_str(protocol.build("ack", {"re": queued.id}))
+                await settle()
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                assert (await receive(ws)).type == "hello"
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(ws.receive(), 0.3)
             async with connected(port, cred):
                 await settle()
                 with pytest.raises(protocol.ProtocolError):
                     await server.hub.send_link(cred.device_id, "javascript:alert(1)")
                 with pytest.raises(protocol.ProtocolError):
                     await server.hub.send_text(cred.device_id, "")
-            assert server.store.activity() == []
+            assert [a.content for a in server.store.activity()] == ["oi"]
 
     run(scenario())
 
@@ -209,6 +223,6 @@ def test_clipboard_goes_both_ways_without_history(tmp_path):
                 out = await receive(ws)
                 assert out.type == "clipboard.set" and out.payload == {"text": "do computador"}
             assert server.store.activity() == [] and events.of("activity-added") == []
-            assert await server.hub.send_clipboard("ninguém conectado") == 0
+            assert await server.hub.send_clipboard("fica guardado") == 1
 
     run(scenario())

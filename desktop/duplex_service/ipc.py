@@ -5,7 +5,6 @@ from pathlib import Path
 from gi.repository import Gio, GLib
 
 from . import protocol
-from .hub import NotConnected
 from .service import NotListening, Service
 from .store import Activity, Transfer
 
@@ -158,8 +157,6 @@ class Ipc:
             invocation.return_value(result)
         except IpcError as e:
             invocation.return_dbus_error(ERROR_PREFIX + e.name, str(e))
-        except NotConnected:
-            invocation.return_dbus_error(ERROR_PREFIX + "NotConnected", "o celular não está conectado")
         except NotListening:
             invocation.return_dbus_error(ERROR_PREFIX + "NotListening", "o serviço não está na rede local")
         except KeyError:

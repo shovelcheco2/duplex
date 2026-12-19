@@ -19,6 +19,8 @@ log = logging.getLogger("duplex")
 CHUNK = 256 * 1024
 OFFER_TTL = 600.0
 START_TTL = 300.0
+# An offer to a phone with the screen off waits until it shows up.
+OUTGOING_TTL = 24 * 3600.0
 FREE_SPACE_MARGIN = 256 * 1024 * 1024
 DEFAULT_MAX_SIZE = 16 * 1024**3
 PROGRESS_INTERVAL = 0.25
@@ -258,7 +260,7 @@ class Transfers:
         item = Transfer(transfer_id, device_id, "out", path.name, st.st_size, sha, mime, "offered", now(), path=str(path))
         self._sources[transfer_id] = path
         self._set(item)
-        self._expire_after(transfer_id, self.offer_ttl, reject=False)
+        self._expire_after(transfer_id, OUTGOING_TTL, reject=False)
         await offer(device_id, raw)
         return item
 

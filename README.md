@@ -14,7 +14,7 @@ O computador roda um serviço pequeno e um app GTK 4 com libadwaita. O celular r
 - Copiar no computador e colar no celular, e vice-versa
 - Mandar fotos pelo menu Compartilhar do Android direto para o computador, sem abrir o app
 - Fotos e vídeos recebidos em Imagens/Duplex, nos dois lados; o resto em Downloads
-- Receber do computador com o app fechado, com notificação para abrir ou mostrar na pasta
+- Receber do computador com o app fechado: o que você mandar com a tela do celular apagada chega quando ela acender
 - Ver a bateria do celular no computador
 - Achar o computador sozinho na rede quando o IP dele muda, sem parear de novo
 - Desparear por qualquer um dos lados
@@ -50,7 +50,7 @@ Detalhes em [docs/compatibility.md](docs/compatibility.md).
 
 ### Limitações
 
-- Para receber com o app fechado, o Android exige um aviso fixo de "Ficar conectado". Ele fica na prioridade mais baixa e dá para desligar a opção no app.
+- O celular fica conectado só com a tela acesa, o que poupa bateria. O que o computador mandar com a tela apagada fica esperando no computador e é entregue quando ela acender (a área de transferência vale por 10 minutos, arquivos por 24 horas). Com o app fechado, o Android exige um aviso fixo de "Ficar conectado", na prioridade mais baixa. Dá para desligar a opção no app.
 - O Android não deixa nenhum app ler o que você copia no celular em segundo plano. No sentido celular → computador, use o bloco **Enviar copiado** das configurações rápidas, o botão no app ou Compartilhar → Duplex.
 - A área de transferência comum no computador vem de uma extensão pequena do GNOME Shell, que o instalador ativa. Ela passa a funcionar no login seguinte. Conteúdo marcado como senha por gerenciadores de senha não sai do computador.
 - Só a rede local. Conexão de qualquer lugar está no planejamento futuro.

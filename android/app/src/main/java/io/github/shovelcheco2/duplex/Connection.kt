@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.BroadcastReceiver
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.PowerManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -107,13 +108,19 @@ class Connection(private val app: Application) {
         scope.launch {
             transfers.collect { refresh() }
         }
-        // In deep sleep the CPU stops and the backoff timer with it; lighting the screen is the moment to try again.
+        // Connected only while the screen is on: what the computer sends meanwhile waits there,
+        // and the phone sleeps without holding a connection or needing a battery exemption.
         app.registerReceiver(
             object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) = reconnectIfDown()
+                override fun onReceive(context: Context, intent: Intent) {
+                    screenOn = intent.action != Intent.ACTION_SCREEN_OFF
+                    refresh()
+                    if (screenOn) reconnectIfDown()
+                }
             },
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             },
         )
@@ -148,11 +155,13 @@ class Connection(private val app: Application) {
     }
 
     /** Connected while the screen is open, while "keep connected" is on, or while a file is going out. */
+    private var screenOn = app.getSystemService(PowerManager::class.java).isInteractive
+
     private fun refresh() {
         val current = phone.value
-        val uploading = transfers.value.any { !it.incoming && !it.state.finished }
-        val background = current != null && (_keepConnected.value || uploading)
-        if (current != null && (visible > 0 || background)) {
+        val moving = transfers.value.any { !it.state.finished && it.state != TransferState.OFFERED }
+        val background = current != null && (_keepConnected.value || moving)
+        if (current != null && (visible > 0 || moving || (_keepConnected.value && screenOn))) {
             battery.start()
             current.start()
         } else {

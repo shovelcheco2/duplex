@@ -154,7 +154,7 @@ def _clip(args) -> None:
     text = args.text if args.text is not None else sys.stdin.read()
     (sent,) = _call(_bus(), "SendClipboard", "s", text)
     if not sent:
-        sys.exit("Erro: nenhum celular conectado")
+        sys.exit("Erro: nenhum celular pareado")
 
 
 def _transfers(_args) -> None:

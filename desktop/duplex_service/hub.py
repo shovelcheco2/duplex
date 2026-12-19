@@ -1,4 +1,5 @@
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,8 +19,7 @@ WS_CLOSE_GOING_AWAY = 1001
 Listener = Callable[[str, object], None]
 
 
-class NotConnected(Exception):
-    pass
+CLIPBOARD_TTL = 600.0
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,9 @@ class Hub:
         self._sessions: dict[str, web.WebSocketResponse] = {}
         # Offers sent but not yet acknowledged, re-sent when the device says hello again.
         self._outbox: dict[str, dict[str, str]] = {}
+        # Only the latest copy matters; a phone that shows up later gets it if it is still fresh.
+        self._clipboard: tuple[str, float] | None = None
+        self._clipboard_sent: set[str] = set()
         self._listeners: list[Listener] = []
         self.transfers = Transfers(store, self._deliver, self.emit, self.target_dir, self.auto_accept)
 
@@ -171,6 +174,7 @@ class Hub:
                 )
                 for pending in list(self._outbox.get(device.id, {}).values()):
                     await ws.send_str(pending)
+                await self._deliver_clipboard(device.id)
             case "ping":
                 await ws.send_str(protocol.build("pong", {"re": msg.id}))
             case "ack":
@@ -213,18 +217,31 @@ class Hub:
         return await self._offer(device_id, "link", url, {"url": url})
 
     async def send_clipboard(self, text: str) -> int:
-        raw = protocol.build("clipboard.set", {"text": text})
-        protocol.parse(raw)
-        sent = 0
+        """Returns how many paired phones will get it, now or when they connect."""
+        protocol.parse(protocol.build("clipboard.set", {"text": text}))
+        self._clipboard = (text, time.monotonic())
+        self._clipboard_sent = set()
         for device_id in list(self._sessions):
-            await self._deliver(device_id, raw)
-            sent += 1
-        return sent
+            await self._deliver_clipboard(device_id)
+        return len(self.store.list())
+
+    async def _deliver_clipboard(self, device_id: str) -> None:
+        if self._clipboard is None or device_id in self._clipboard_sent:
+            return
+        text, at = self._clipboard
+        if time.monotonic() - at > CLIPBOARD_TTL:
+            self._clipboard = None
+            return
+        if await self._deliver(device_id, protocol.build("clipboard.set", {"text": text})):
+            self._clipboard_sent.add(device_id)
 
     async def send_file(self, device_id: str, path: Path) -> Transfer:
-        if device_id not in self._sessions:
-            raise NotConnected(device_id)
+        self._require_paired(device_id)
         return await self.transfers.offer_file(device_id, path, self._queue)
+
+    def _require_paired(self, device_id: str) -> None:
+        if not self.store.exists(device_id):
+            raise KeyError(device_id)
 
     async def _deliver(self, device_id: str, raw: str) -> bool:
         ws = self._sessions.get(device_id)
@@ -238,8 +255,7 @@ class Hub:
         await self._deliver(device_id, raw)
 
     async def _offer(self, device_id: str, kind: str, content: str, payload: dict) -> Activity:
-        if device_id not in self._sessions:
-            raise NotConnected(device_id)
+        self._require_paired(device_id)
         raw = protocol.build(f"{kind}.offer", payload)
         # Running our own validator keeps the desktop from sending what the phone would refuse.
         msg = protocol.parse(raw)
