@@ -191,3 +191,24 @@ def test_revoke_deletes_history(tmp_path):
             assert server.store.activity() == []
 
     run(scenario())
+
+
+def test_clipboard_goes_both_ways_without_history(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            events = Events(server.hub)
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                assert (await receive(ws)).type == "hello"
+                incoming = protocol.build("clipboard.set", {"text": "do celular"})
+                await ws.send_str(incoming)
+                assert (await receive(ws)).payload["re"] == protocol.parse(incoming).id
+                assert events.of("clipboard-received") == ["do celular"]
+                assert await server.hub.send_clipboard("do computador") == 1
+                out = await receive(ws)
+                assert out.type == "clipboard.set" and out.payload == {"text": "do computador"}
+            assert server.store.activity() == [] and events.of("activity-added") == []
+            assert await server.hub.send_clipboard("ninguém conectado") == 0
+
+    run(scenario())

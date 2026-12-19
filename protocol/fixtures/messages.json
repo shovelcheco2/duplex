@@ -158,6 +158,14 @@
       "payload": {
         "url": "HTTPS://user@Exemplo.com:8443/a"
       }
+    },
+    {
+      "v": 1,
+      "type": "clipboard.set",
+      "id": "5a2e7c14-9b3d-4f60-8e1a-c7d2b9f04e36",
+      "payload": {
+        "text": "copiado no computador"
+      }
     }
   ],
   "invalid": [
@@ -363,6 +371,10 @@
     },
     {
       "raw": "{\"v\": 1, \"type\": \"link.offer\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"url\": \"https://@/x\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"clipboard.set\", \"id\": \"5a2e7c14-9b3d-4f60-8e1a-c7d2b9f04e37\", \"payload\": {\"text\": \"\"}}",
       "error": "bad_payload"
     }
   ]

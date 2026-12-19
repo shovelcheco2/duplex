@@ -47,6 +47,15 @@ XML = f"""
     <method name="ClearHistory"/>
     <method name="SetDownloadDir"><arg type="s" name="path" direction="in"/></method>
     <method name="SetPaused"><arg type="b" name="paused" direction="in"/></method>
+    <method name="SetPicturesDir"><arg type="s" name="path" direction="in"/></method>
+    <method name="SetAutoAccept"><arg type="b" name="enabled" direction="in"/></method>
+    <method name="SendClipboard">
+      <arg type="s" name="text" direction="in"/><arg type="u" name="devices" direction="out"/>
+    </method>
+    <signal name="ClipboardReceived"><arg type="s" name="text"/></signal>
+    <signal name="FileReceived">
+      <arg type="s" name="transfer_id"/><arg type="s" name="name"/><arg type="s" name="path"/><arg type="s" name="mime"/>
+    </signal>
     <signal name="Changed"><arg type="s" name="what"/></signal>
     <signal name="PairingRequested">
       <arg type="s" name="request_id"/><arg type="s" name="name"/><arg type="s" name="address"/>
@@ -127,6 +136,10 @@ class Ipc:
         elif event == "pairing-finished":
             self._signal("PairingFinished", "sb", *data)
             self._signal("Changed", "s", "devices")
+        elif event == "clipboard-received":
+            self._signal("ClipboardReceived", "s", data)
+        elif event == "file-received":
+            self._signal("FileReceived", "ssss", data.id, data.name, data.path or "", data.mime)
         elif event in _CHANGED:
             self._signal("Changed", "s", _CHANGED[event])
 
@@ -164,7 +177,8 @@ class Ipc:
         return GLib.Variant("(a{sv})", (as_dict(
             name=s.name, host=s.host, port=s.port, paused=s.paused,
             listening=s.host is not None, pairing_remaining=int(s.pairing_remaining),
-            download_dir=str(self.hub.download_dir()), fingerprint=s.identity.fingerprint.hex(),
+            download_dir=str(self.hub.download_dir()), pictures_dir=str(self.hub.pictures_dir()),
+            auto_accept=self.hub.auto_accept(), fingerprint=s.identity.fingerprint.hex(),
         ),))
 
     async def _m_ListDevices(self):
@@ -221,6 +235,15 @@ class Ipc:
 
     async def _m_SetDownloadDir(self, path):
         self.hub.set_download_dir(Path(path))
+
+    async def _m_SetPicturesDir(self, path):
+        self.hub.set_pictures_dir(Path(path))
+
+    async def _m_SetAutoAccept(self, enabled):
+        self.hub.set_auto_accept(enabled)
+
+    async def _m_SendClipboard(self, text):
+        return GLib.Variant("(u)", (await self.hub.send_clipboard(text),))
 
     async def _m_SetPaused(self, paused):
         await self.service.set_paused(paused)

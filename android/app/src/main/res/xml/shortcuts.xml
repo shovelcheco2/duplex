@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="io.github.shovelcheco2.duplex.ShareActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="io.github.shovelcheco2.duplex.category.SHARE_TARGET" />
+    </share-target>
+</shortcuts>

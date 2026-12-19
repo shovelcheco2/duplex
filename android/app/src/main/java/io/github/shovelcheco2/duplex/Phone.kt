@@ -7,7 +7,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -67,6 +70,14 @@ data class TransferItem(
     val location: String? = null,
 )
 
+/** What arrived from the computer, for the clipboard and notifications. */
+sealed interface PhoneEvent {
+    data class Clipboard(val text: String) : PhoneEvent
+    data class Received(val activity: Activity) : PhoneEvent
+    data class FileOffered(val item: TransferItem) : PhoneEvent
+    data class FileReceived(val item: TransferItem) : PhoneEvent
+}
+
 /** Something the phone can send: read twice, once to hash and once to upload. */
 interface Source {
     val name: String
@@ -105,6 +116,7 @@ class Phone(
     private val scope: CoroutineScope,
     base: OkHttpClient = OkHttpClient(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val autoAccept: () -> Boolean = { false },
 ) {
     private val http = base.newBuilder()
         .pinnedTo(credential.fingerprint)
@@ -120,6 +132,9 @@ class Phone(
 
     private val _transfers = MutableStateFlow<List<TransferItem>>(emptyList())
     val transfers: StateFlow<List<TransferItem>> = _transfers.asStateFlow()
+
+    private val _events = MutableSharedFlow<PhoneEvent>(extraBufferCapacity = 64)
+    val events: SharedFlow<PhoneEvent> = _events.asSharedFlow()
 
     val serverName: String get() = credential.serverName
 
@@ -231,9 +246,15 @@ class Phone(
                 if (remember(msg.id)) {
                     val kind = msg.type.substringBefore('.')
                     val content = msg.payload.getString(if (kind == "text") "text" else "url")
-                    _activity.update { listOf(Activity(msg.id, true, kind, content, clock(), true)) + it }
+                    val item = Activity(msg.id, true, kind, content, clock(), true)
+                    _activity.update { listOf(item) + it }
+                    _events.tryEmit(PhoneEvent.Received(item))
                 }
                 ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
+            }
+            "clipboard.set" -> {
+                ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
+                _events.tryEmit(PhoneEvent.Clipboard(msg.payload.getString("text")))
             }
             "transfer.offer" -> {
                 ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
@@ -243,6 +264,7 @@ class Phone(
                     val item = TransferItem(id, true, p.getString("name"), p.getLong("size"), p.getString("mime"), TransferState.OFFERED)
                     expectedHashes[id] = p.getString("sha256")
                     _transfers.update { listOf(item) + it }
+                    if (!autoAccept() || runCatching { acceptLocked(id) }.isFailure) _events.tryEmit(PhoneEvent.FileOffered(item))
                 }
             }
             "transfer.accept" -> startUpload(msg.payload.getString("transfer_id"))
@@ -282,6 +304,17 @@ class Phone(
             .forEach { finish(it.id, TransferState.FAILED, "io_error") }
     }
 
+
+    /** Not queued: a copy made while offline is stale by the time the link is back. */
+    suspend fun sendClipboard(text: String) = lock.withLock {
+        val raw = Protocol.build("clipboard.set", JSONObject().put("text", text))
+        try {
+            Protocol.parse(raw)
+        } catch (e: Protocol.Error) {
+            throw DuplexException("Texto vazio ou longo demais")
+        }
+        if (_link.value != Link.Online || !send(raw)) throw DuplexException("O computador não está conectado")
+    }
 
     suspend fun sendText(text: String) = offer("text", text, JSONObject().put("text", text))
 
@@ -407,13 +440,15 @@ class Phone(
     }
 
 
-    suspend fun accept(id: String) = lock.withLock {
-        val item = _transfers.value.find { it.id == id && it.incoming && it.state == TransferState.OFFERED } ?: return@withLock
+    suspend fun accept(id: String) = lock.withLock { acceptLocked(id) }
+
+    private fun acceptLocked(id: String) {
+        val item = _transfers.value.find { it.id == id && it.incoming && it.state == TransferState.OFFERED } ?: return
         if (!send(Protocol.build("transfer.accept", JSONObject().put("transfer_id", id)))) {
             throw DuplexException("O computador não está conectado")
         }
         update(id) { it.copy(state = TransferState.TRANSFERRING) }
-        val expected = expectedHashes[id] ?: return@withLock
+        val expected = expectedHashes[id] ?: return
         jobs[id] = scope.launch(Dispatchers.IO) { download(item, expected) }
     }
 
@@ -484,6 +519,8 @@ class Phone(
                         code?.let { result.put("code", if (it in Protocol.RESULT_CODES) it else "io_error") }
                         send(Protocol.build("transfer.result", result))
                         finish(item.id, if (code == null) TransferState.DONE else TransferState.FAILED, code, location)
+                        _transfers.value.find { it.id == item.id && it.state == TransferState.DONE }
+                            ?.let { _events.tryEmit(PhoneEvent.FileReceived(it)) }
                     }
                 }
             }

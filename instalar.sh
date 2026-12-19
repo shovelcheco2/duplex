@@ -7,6 +7,20 @@ prefix=${XDG_DATA_HOME:-$HOME/.local/share}
 lib=$HOME/.local/lib/duplex
 bin=$HOME/.local/bin
 units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+extension_uuid=duplex@shovelcheco2.github.io
+extension_dir=$prefix/gnome-shell/extensions/$extension_uuid
+
+set_extension_enabled() {
+    command -v gsettings >/dev/null || return 0
+    local list
+    list=$(python3 - "$1" "$extension_uuid" "$(gsettings get org.gnome.shell enabled-extensions)" <<'PY'
+import ast, sys
+mode, uuid, cur = sys.argv[1], sys.argv[2], sys.argv[3].removeprefix("@as ")
+print([u for u in ast.literal_eval(cur) if u != uuid] + ([uuid] if mode == "on" else []))
+PY
+)
+    gsettings set org.gnome.shell enabled-extensions "$list"
+}
 
 have_user_systemd() { systemctl --user show-environment >/dev/null 2>&1; }
 
@@ -14,7 +28,9 @@ remove() {
     if have_user_systemd; then
         systemctl --user disable --now duplex.service 2>/dev/null || true
     fi
-    rm -rf "$lib"
+    gnome-extensions disable "$extension_uuid" 2>/dev/null || true
+    set_extension_enabled off
+    rm -rf "$lib" "$extension_dir"
     rm -f "$bin/duplex" "$bin/duplex-service" \
         "$units/duplex.service" \
         "$prefix/dbus-1/services/$app_id.Service.service" \
@@ -68,15 +84,26 @@ sed "s#@BINDIR@#$bin#" "$source_dir/packaging/duplex.service" >"$units/duplex.se
 sed "s#@BINDIR@#$bin#" "$source_dir/packaging/$app_id.Service.service" >"$prefix/dbus-1/services/$app_id.Service.service"
 sed "s#@BINDIR@#$bin#" "$source_dir/packaging/$app_id.desktop" >"$prefix/applications/$app_id.desktop"
 cp "$source_dir/packaging/$app_id.svg" "$prefix/icons/hicolor/scalable/apps/"
+# The Shell extension is what lets copy and paste cross between the computer and the phone.
+mkdir -p "$extension_dir"
+cp "$source_dir/gnome-extension/metadata.json" "$source_dir/gnome-extension/extension.js" "$extension_dir/"
+if gnome-extensions enable "$extension_uuid" 2>/dev/null; then
+    extension_note="Área de transferência comum ativa."
+else
+    set_extension_enabled on
+    extension_note="A área de transferência comum começa a funcionar no próximo login."
+fi
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$prefix/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$prefix/icons/hicolor" 2>/dev/null || true
 
 if have_user_systemd; then
     systemctl --user daemon-reload
-    systemctl --user enable --now duplex.service
+    systemctl --user enable duplex.service
+    systemctl --user restart duplex.service
     echo "Serviço iniciado e ativado no login (systemctl --user status duplex)."
 else
     echo "Sem systemd de usuário: inicie o serviço com duplex-service serve."
 fi
+echo "$extension_note"
 echo "Pronto. Abra o Duplex pelo menu de aplicativos."
 case ":$PATH:" in *":$bin:"*) ;; *) echo "Obs.: $bin não está no PATH." ;; esac

@@ -14,13 +14,13 @@ from duplex_service.store import DeviceStore
 from duplex_service.transfers import Transfers
 
 
-def offer_for(data: bytes, name="foto.jpg", transfer_id=None):
+def offer_for(data: bytes, name="foto.jpg", transfer_id=None, mime="image/jpeg"):
     payload = {
         "transfer_id": transfer_id or str(uuid.uuid4()),
         "name": name,
         "size": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
-        "mime": "image/jpeg",
+        "mime": mime,
     }
     return protocol.build("transfer.offer", payload), payload["transfer_id"]
 
@@ -68,6 +68,7 @@ def downloads(server, tmp_path):
     target = tmp_path / "Baixados com espaço"
     target.mkdir(exist_ok=True)
     server.hub.set_download_dir(target)
+    server.hub.store.set_setting("pictures_dir", str(target))
     return target
 
 
@@ -349,7 +350,7 @@ def test_unfinished_transfers_fail_after_restart(tmp_path):
     async def noop(*_):
         return True
 
-    transfers = Transfers(store, noop, lambda *_: None, lambda: tmp_path)
+    transfers = Transfers(store, noop, lambda *_: None, lambda _mime: tmp_path)
     assert (transfers.get(transfer_id).state, transfers.get(transfer_id).code) == ("failed", "interrupted")
 
 
@@ -384,5 +385,30 @@ def test_hidden_name_is_stored_visible(tmp_path):
                 transfer_id = await offer_and_accept(server, ws, b"alias rm=x\n", name=".bashrc")
                 assert (await put(port, cred, transfer_id, b"alias rm=x\n"))[0] == 204
             assert sorted(p.name for p in target.iterdir()) == ["bashrc"]
+
+    run(scenario())
+
+
+def test_auto_accept_sends_pictures_to_their_own_folder(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            files = downloads(server, tmp_path)
+            pictures = tmp_path / "Imagens" / "Duplex"
+            server.hub.store.set_setting("pictures_dir", str(pictures))
+            server.hub.set_auto_accept(True)
+            cred = await paired(server, port)
+            received = []
+            server.hub.subscribe(lambda event, data: received.append(data) if event == "file-received" else None)
+            async with connected(port, cred) as ws:
+                for data, name, mime in ((b"\xff\xd8foto", "foto.jpg", "image/jpeg"), (b"%PDF-1", "nota.pdf", "application/pdf")):
+                    raw, transfer_id = offer_for(data, name, mime=mime)
+                    await ws.send_str(raw)
+                    assert (await receive(ws)).type == "ack"
+                    accept = await receive(ws)
+                    assert accept.type == "transfer.accept" and accept.payload["transfer_id"] == transfer_id
+                    assert (await put(port, cred, transfer_id, data))[0] == 204
+            assert [p.name for p in pictures.iterdir()] == ["foto.jpg"]
+            assert [p.name for p in files.iterdir()] == ["nota.pdf"]
+            assert [t.name for t in received] == ["foto.jpg", "nota.pdf"]
 
     run(scenario())

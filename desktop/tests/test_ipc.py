@@ -5,7 +5,7 @@ from gi.events import GLibEventLoop
 from gi.repository import Gio, GLib
 from helpers import connected, receive
 
-from duplex_service import client, ipc
+from duplex_service import client, ipc, protocol
 from duplex_service.pairing import parse_uri
 from duplex_service.service import Service
 
@@ -92,6 +92,10 @@ def test_pairing_and_text_through_dbus(tmp_path, bus):
                 (activity_id,) = await call(bus, "SendText", "ss", cred.device_id, "olá")
                 msg = await receive(ws)
                 assert (msg.type, msg.id, msg.payload) == ("text.offer", activity_id, {"text": "olá"})
+                assert await call(bus, "SendClipboard", "s", "copiado") == (1,)
+                assert (await receive(ws)).payload == {"text": "copiado"}
+                await ws.send_str(protocol.build("clipboard.set", {"text": "do celular"}))
+                assert await wait_signal(signals, "ClipboardReceived") == ("do celular",)
 
             with pytest.raises(GLib.Error, match="NotConnected"):
                 await call(bus, "SendText", "ss", cred.device_id, "de novo")

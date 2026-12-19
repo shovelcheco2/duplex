@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping", "status", "text", "link", "transfer")
+CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
@@ -176,6 +176,7 @@ _PAYLOAD_CHECKS = {
     "device.status": _check_status,
     "text.offer": _check_text,
     "link.offer": _check_link,
+    "clipboard.set": _check_text,
     "transfer.offer": _check_offer,
     "transfer.accept": _check_transfer_ref,
     "transfer.reject": _check_reject,

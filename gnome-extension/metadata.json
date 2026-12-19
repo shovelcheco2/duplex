@@ -1,0 +1,15 @@
+{
+  "uuid": "duplex@shovelcheco2.github.io",
+  "name": "Duplex",
+  "description": "Área de transferência comum com o celular pareado no Duplex.",
+  "url": "https://github.com/shovelcheco2/duplex",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "version": 1,
+  "version-name": "0.2.0"
+}

@@ -14,27 +14,38 @@ import android.provider.OpenableColumns
 import java.io.InputStream
 import java.io.OutputStream
 
-/** Received files land in Downloads/Duplex through MediaStore, so no storage permission is needed. */
+/**
+ * Pictures and videos land in Pictures/Duplex (so the gallery shows them), everything else in
+ * Downloads/Duplex. MediaStore needs no storage permission for files the app creates.
+ */
 class MediaStoreSink(private val resolver: ContentResolver) : Sink {
     override fun create(name: String, mime: String): Sink.Pending {
-        val values = ContentValues().apply {
-            // A leading dot would hide the file in Downloads.
-            put(MediaStore.Downloads.DISPLAY_NAME, name.trimStart('.', ' ').ifEmpty { "arquivo" })
-            put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Duplex")
-            put(MediaStore.Downloads.IS_PENDING, 1)
+        val (collection, folder) = when {
+            mime.startsWith("image/") ->
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to Environment.DIRECTORY_PICTURES
+            mime.startsWith("video/") ->
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to Environment.DIRECTORY_PICTURES
+            else ->
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to Environment.DIRECTORY_DOWNLOADS
         }
-        val uri = resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-            ?: throw java.io.IOException("Não foi possível criar o arquivo em Downloads")
+        val values = ContentValues().apply {
+            // A leading dot would hide the file.
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name.trimStart('.', ' ').ifEmpty { "arquivo" })
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Duplex")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values)
+            ?: throw java.io.IOException("Não foi possível criar o arquivo")
         val output = resolver.openOutputStream(uri, "w") ?: run {
             resolver.delete(uri, null, null)
-            throw java.io.IOException("Não foi possível abrir o arquivo em Downloads")
+            throw java.io.IOException("Não foi possível abrir o arquivo")
         }
         return object : Sink.Pending {
             override val output: OutputStream = output
 
             override fun commit(): String {
-                resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 return uri.toString()
             }
 
@@ -102,11 +113,17 @@ class BatteryWatcher(private val context: Context, private val onChange: (Int, B
         onChange(level * 100 / scale, charging)
     }
 
+    private var registered = false
+
     fun start() {
+        if (registered) return
+        registered = true
         context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::report)
     }
 
     fun stop() {
-        runCatching { context.unregisterReceiver(receiver) }
+        if (!registered) return
+        registered = false
+        context.unregisterReceiver(receiver)
     }
 }

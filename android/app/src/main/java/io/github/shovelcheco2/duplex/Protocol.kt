@@ -12,7 +12,7 @@ object Protocol {
     const val MAX_TEXT_LENGTH = 16_000
     const val MAX_URL_LENGTH = 2048
     const val MAX_FILE_SIZE = 1L shl 40
-    val CAPABILITIES = listOf("ping")
+    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
     val RESULT_CODES = setOf("bad_hash", "bad_size", "io_error", "cancelled")
 
@@ -111,6 +111,12 @@ object Protocol {
     private fun isInt(value: Any?, range: LongRange): Boolean =
         (value is Int || value is Long) && (value as Number).toLong() in range
 
+    private fun textPayload(p: JSONObject): Boolean {
+        val text = p.opt("text") as? String
+        return p.keySet() == setOf("text") && text != null &&
+            text.length() in 1..MAX_TEXT_LENGTH && !text.hasLoneSurrogate()
+    }
+
     private fun transferRef(p: JSONObject) = p.keySet() == setOf("transfer_id") && isUuid(p.get("transfer_id"))
 
     private val payloadChecks: Map<String, (JSONObject) -> Boolean> = mapOf(
@@ -136,11 +142,8 @@ object Protocol {
                 isInt(p.get("battery"), 0L..100L) &&
                 p.get("charging") is Boolean
         },
-        "text.offer" to { p ->
-            val text = p.opt("text") as? String
-            p.keySet() == setOf("text") && text != null &&
-                text.length() in 1..MAX_TEXT_LENGTH && !text.hasLoneSurrogate()
-        },
+        "text.offer" to ::textPayload,
+        "clipboard.set" to ::textPayload,
         "link.offer" to { p -> p.keySet() == setOf("url") && validUrl(p.get("url")) },
         "transfer.offer" to { p ->
             val type = p.opt("mime") as? String

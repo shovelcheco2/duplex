@@ -10,7 +10,7 @@ from pathlib import Path
 from gi.events import GLibEventLoop
 from gi.repository import Gio, GLib
 
-from . import client, ipc
+from . import client, ipc, notify
 from .pairing import parse_uri
 from .service import DEFAULT_PORT, Service
 
@@ -32,6 +32,7 @@ async def _serve(args) -> None:
     except ipc.IpcError as e:
         await service.stop()
         sys.exit(str(e))
+    notifier = notify.Notifier(service.hub, exported.connection)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -40,6 +41,7 @@ async def _serve(args) -> None:
     try:
         await stop.wait()
     finally:
+        notifier.close()
         exported.close()
         await service.stop()
 
@@ -143,7 +145,14 @@ def _send_link(args) -> None:
 def _send_file(args) -> None:
     path = str(Path(args.path).resolve())
     (transfer_id,) = _call(_bus(), "SendFile", "ss", args.device_id, path, timeout=600_000)
-    print(f"Oferta enviada ({transfer_id}). Aceite no celular.")
+    print(f"Oferta enviada ({transfer_id}).")
+
+
+def _clip(args) -> None:
+    text = args.text if args.text is not None else sys.stdin.read()
+    (sent,) = _call(_bus(), "SendClipboard", "s", text)
+    if not sent:
+        sys.exit("Erro: nenhum celular conectado")
 
 
 def _transfers(_args) -> None:
@@ -205,6 +214,10 @@ def main() -> None:
         p.add_argument("device_id")
         p.add_argument(field)
         p.set_defaults(run=func)
+
+    p = sub.add_parser("clip", help="põe um texto na área de transferência dos celulares conectados")
+    p.add_argument("text", nargs="?", help="texto (padrão: lê da entrada)")
+    p.set_defaults(run=_clip)
 
     for name, method, verb in (
         ("accept", "AcceptTransfer", "aceita"),

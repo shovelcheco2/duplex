@@ -1,9 +1,10 @@
 package io.github.shovelcheco2.duplex
 
+import android.Manifest
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateUtils
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -58,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,7 +76,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleShare(intent)
         setContent {
             val context = LocalContext.current
             val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -82,37 +85,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleShare(intent)
-    }
-
     override fun onStart() {
         super.onStart()
-        model.setForeground(true)
+        connection.setVisible(true)
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) model.setForeground(false)
-    }
-
-    private fun handleShare(intent: Intent?) {
-        intent ?: return
-        when (intent.action) {
-            Intent.ACTION_SEND -> {
-                val stream = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                when {
-                    stream != null -> model.sendUris(listOf(stream))
-                    !text.isNullOrBlank() -> model.sendShared(text)
-                }
-            }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-                if (streams.isNotEmpty()) model.sendUris(streams)
-            }
-        }
+        if (!isChangingConfigurations) connection.setVisible(false)
     }
 
     // The Play services scanner runs in its own process and returns only the
@@ -129,6 +109,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
+    val loaded by model.connection.loaded.collectAsStateWithLifecycle()
+    val credential by model.connection.credential.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
     var confirmUnpair by remember { mutableStateOf(false) }
@@ -145,12 +127,12 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
             TopAppBar(
                 title = { Text("Duplex") },
                 actions = {
-                    if (state.credential != null) {
+                    if (credential != null) {
                         TextButton(onClick = { menu = true }) { Text("Mais") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Limpar histórico") }, onClick = {
                                 menu = false
-                                model.clearHistory()
+                                model.connection.clearHistory()
                             })
                             DropdownMenuItem(text = { Text("Desparear") }, onClick = {
                                 menu = false
@@ -168,9 +150,9 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
             bottom = padding.calculateBottomPadding() + 16.dp,
         )
         when {
-            !state.loaded -> Unit
-            state.credential == null -> PairingScreen(state, model, onScan, contentPadding)
-            else -> ConnectedScreen(state.credential!!, model, contentPadding)
+            !loaded -> Unit
+            credential == null -> PairingScreen(state, model, onScan, contentPadding)
+            else -> ConnectedScreen(credential!!, model, contentPadding)
         }
     }
 
@@ -205,7 +187,7 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
                 Row {
                     TextButton(onClick = {
                         confirmUnpair = false
-                        model.forget()
+                        model.connection.forget()
                     }) { Text("Só neste celular") }
                     TextButton(onClick = { confirmUnpair = false }) { Text("Cancelar") }
                 }
@@ -246,10 +228,19 @@ private fun PairingScreen(state: UiState, model: MainViewModel, onScan: () -> Un
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: PaddingValues) {
-    val link by model.link.collectAsStateWithLifecycle()
-    val transfers by model.transfers.collectAsStateWithLifecycle()
-    val activity by model.activity.collectAsStateWithLifecycle()
+    val link by model.connection.link.collectAsStateWithLifecycle()
+    val transfers by model.connection.transfers.collectAsStateWithLifecycle()
+    val activity by model.connection.activity.collectAsStateWithLifecycle()
+    val keepConnected by model.connection.keepConnected.collectAsStateWithLifecycle()
+    val autoAccept by model.connection.autoAccept.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     var compose by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) model.sendUris(uris)
@@ -274,23 +265,37 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
                         color = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (link is Link.Failed) {
-                        TextButton(onClick = model::retry, contentPadding = PaddingValues(0.dp)) { Text("Tentar agora") }
+                        TextButton(onClick = model.connection::retry, contentPadding = PaddingValues(0.dp)) { Text("Tentar agora") }
                     }
                 }
             }
         }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = online && !state.busy) { Text("Enviar arquivo") }
-                FilledTonalButton(onClick = { compose = "text" }, enabled = online) { Text("Enviar texto") }
-                FilledTonalButton(onClick = { compose = "link" }, enabled = online) { Text("Enviar link") }
+                FilledTonalButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !state.busy) { Text("Enviar arquivo") }
+                FilledTonalButton(onClick = {
+                    val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+                    val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                    if (text.isNullOrBlank()) model.show("Nada copiado para enviar") else model.sendClipboard(text)
+                }) { Text("Enviar copiado") }
+                FilledTonalButton(onClick = { compose = "text" }) { Text("Enviar texto") }
+                FilledTonalButton(onClick = { compose = "link" }) { Text("Enviar link") }
             }
-            if (!online) {
-                Text(
-                    "As ações ficam disponíveis quando o computador estiver conectado.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+        }
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    SettingSwitch(
+                        "Ficar conectado",
+                        "Recebe do computador com o app fechado. O Android mostra um aviso fixo, que pode ser ocultado.",
+                        keepConnected, model.connection::setKeepConnected,
+                    )
+                    SettingSwitch(
+                        "Receber arquivos sem perguntar",
+                        "Fotos vão para Imagens/Duplex e o resto para Downloads/Duplex.",
+                        autoAccept, model.connection::setAutoAccept,
+                    )
+                }
             }
         }
         if (transfers.isNotEmpty()) {
@@ -304,7 +309,7 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
         if (transfers.isEmpty() && activity.isEmpty()) {
             item {
                 Text(
-                    "Nada enviado ou recebido ainda. Use os botões acima ou compartilhe algo de outro app com o Duplex.",
+                    "Nada enviado ou recebido ainda. Em qualquer app, toque em Compartilhar e escolha Duplex.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -321,6 +326,22 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
                 if (kind == "text") model.sendText(value) else model.sendLink(value)
             },
         )
+    }
+}
+
+@Composable
+private fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(16.dp))
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -391,7 +412,7 @@ private fun describe(item: TransferItem): String = when (item.state) {
     TransferState.OFFERED -> if (item.incoming) "Aguardando seu aceite" else "Aguardando aceite no computador"
     TransferState.ACCEPTED -> "Aceito"
     TransferState.TRANSFERRING -> "Transferindo"
-    TransferState.DONE -> if (item.incoming) "Salvo em Downloads/Duplex" else "Enviado"
+    TransferState.DONE -> if (!item.incoming) "Enviado" else if (item.mime.startsWith("image/") || item.mime.startsWith("video/")) "Salvo em Imagens/Duplex" else "Salvo em Downloads/Duplex"
     TransferState.REJECTED -> "Recusado"
     TransferState.CANCELLED -> "Cancelado"
     TransferState.FAILED -> when (item.code) {
@@ -416,7 +437,7 @@ private fun ActivityCard(item: Activity) {
             val ago = DateUtils.getRelativeTimeSpanString(item.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
             Text("$status · $ago", style = MaterialTheme.typography.bodySmall)
             Row {
-                TextButton(onClick = { copy(context, item.content) }, contentPadding = PaddingValues(0.dp)) { Text("Copiar") }
+                TextButton(onClick = { copyToClipboard(context, item.content) }, contentPadding = PaddingValues(0.dp)) { Text("Copiar") }
                 if (item.kind == "link") {
                     Spacer(Modifier.width(16.dp))
                     TextButton(onClick = { openLink(context, item.content) }, contentPadding = PaddingValues(0.dp)) { Text("Abrir") }
@@ -426,16 +447,12 @@ private fun ActivityCard(item: Activity) {
     }
 }
 
-private fun copy(context: android.content.Context, text: String) {
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Duplex", text))
-}
-
 // Only http(s) links reach here (the protocol rejects other schemes), and only on an explicit tap.
 private fun openLink(context: android.content.Context, url: String) {
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
     } catch (e: ActivityNotFoundException) {
-        copy(context, url)
+        copyToClipboard(context, url)
     }
 }
 
@@ -444,6 +461,6 @@ private fun openFile(context: android.content.Context, uri: Uri, mime: String) {
     try {
         context.startActivity(Intent.createChooser(view, null))
     } catch (e: ActivityNotFoundException) {
-        // No viewer installed; the file is still in Downloads/Duplex.
+        // No viewer installed; the file is still saved.
     }
 }

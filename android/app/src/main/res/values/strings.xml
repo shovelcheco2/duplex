@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Duplex</string>
-    <string name="share_label">Enviar ao computador</string>
+    <string name="tile_label">Enviar copiado</string>
 </resources>

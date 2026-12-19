@@ -67,11 +67,15 @@ def file_sha256(path: Path) -> str:
 
 
 class Transfers:
-    def __init__(self, store: DeviceStore, send: Send, emit: Emit, download_dir: Callable[[], Path]):
+    def __init__(
+        self, store: DeviceStore, send: Send, emit: Emit,
+        target_dir: Callable[[str], Path], auto_accept: Callable[[], bool] = lambda: False,
+    ):
         self.store = store
         self._send = send
         self._emit = emit
-        self._download_dir = download_dir
+        self._target_dir = target_dir
+        self._auto_accept = auto_accept
         self.max_size = DEFAULT_MAX_SIZE
         self.offer_ttl = OFFER_TTL
         self.start_ttl = START_TTL
@@ -186,17 +190,20 @@ class Transfers:
         item = Transfer(p["transfer_id"], device_id, "in", p["name"], p["size"], p["sha256"], p["mime"], "offered", now())
         log.info("oferta de arquivo de %s bytes", item.size)
         self._set(item)
-        reason = self._refusal(item.size)
+        reason = self._refusal(item)
         if reason is not None:
             await self.reject(item.id, reason)
+        elif self._auto_accept():
+            await self.accept(item.id)
         else:
             self._expire_after(item.id, self.offer_ttl, reject=True)
 
-    def _refusal(self, size: int) -> str | None:
+    def _refusal(self, item: Transfer) -> str | None:
+        size = item.size
         if size > self.max_size:
             return "too_large"
         try:
-            target = self._download_dir()
+            target = self._target_dir(item.mime)
             target.mkdir(parents=True, exist_ok=True)
             st = os.statvfs(target)
         except OSError:
@@ -208,7 +215,7 @@ class Transfers:
 
     async def accept(self, transfer_id: str) -> Transfer:
         item = self._require(transfer_id, "in", "offered")
-        reason = self._refusal(item.size)
+        reason = self._refusal(item)
         if reason is not None:
             return await self.reject(transfer_id, reason)
         item = self._update(transfer_id, state="accepted")
@@ -285,7 +292,7 @@ class Transfers:
         self._cancel_timer(transfer_id)
         self._tasks[transfer_id] = asyncio.current_task()
         self._update(transfer_id, state="transferring")
-        directory = self._download_dir()
+        directory = self._target_dir(item.mime)
         part = f".duplex-{transfer_id}.part"
         dir_fd = -1
         out = None
@@ -315,7 +322,9 @@ class Transfers:
             final = self._place(dir_fd, part, item.name)
             finished = True
             log.info("arquivo recebido (%s bytes)", item.size)
-            return self._update(transfer_id, state="done", transferred=item.size, path=str(directory / final))
+            done = self._update(transfer_id, state="done", transferred=item.size, path=str(directory / final))
+            self._emit("file-received", done)
+            return done
         except TransferError as e:
             self._fail(transfer_id, e.code)
             raise

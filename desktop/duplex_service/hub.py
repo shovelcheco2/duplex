@@ -28,14 +28,26 @@ class DeviceView:
     connected: bool
 
 
-def default_download_dir() -> Path:
+def _special_dir(name: str, fallback: str) -> Path:
     try:
         from gi.repository import GLib
 
-        found = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+        found = GLib.get_user_special_dir(getattr(GLib.UserDirectory, name))
     except ImportError:
         found = None
-    return Path(found) if found else Path.home() / "Downloads"
+    return Path(found) if found else Path.home() / fallback
+
+
+def default_download_dir() -> Path:
+    return _special_dir("DIRECTORY_DOWNLOAD", "Downloads")
+
+
+def default_pictures_dir() -> Path:
+    return _special_dir("DIRECTORY_PICTURES", "Pictures") / "Duplex"
+
+
+def is_media(mime: str) -> bool:
+    return mime.startswith(("image/", "video/"))
 
 
 class Hub:
@@ -46,11 +58,31 @@ class Hub:
         # Offers sent but not yet acknowledged, re-sent when the device says hello again.
         self._outbox: dict[str, dict[str, str]] = {}
         self._listeners: list[Listener] = []
-        self.transfers = Transfers(store, self._deliver, self.emit, self.download_dir)
+        self.transfers = Transfers(store, self._deliver, self.emit, self.target_dir, self.auto_accept)
 
     def download_dir(self) -> Path:
         configured = self.store.setting("download_dir")
         return Path(configured) if configured else default_download_dir()
+
+    def pictures_dir(self) -> Path:
+        configured = self.store.setting("pictures_dir")
+        return Path(configured) if configured else default_pictures_dir()
+
+    def target_dir(self, mime: str) -> Path:
+        return self.pictures_dir() if is_media(mime) else self.download_dir()
+
+    def auto_accept(self) -> bool:
+        return self.store.setting("auto_accept") != "0"
+
+    def set_auto_accept(self, enabled: bool) -> None:
+        self.store.set_setting("auto_accept", "1" if enabled else "0")
+        self.emit("settings-changed")
+
+    def set_pictures_dir(self, path: Path) -> None:
+        if not path.is_absolute():
+            raise NotADirectoryError(str(path))
+        self.store.set_setting("pictures_dir", str(path))
+        self.emit("settings-changed")
 
     def set_download_dir(self, path: Path) -> None:
         if not path.is_absolute() or not path.is_dir():
@@ -153,7 +185,13 @@ class Hub:
                 if self.store.add_activity(item):
                     log.info("%s recebido de %r", kind, device.name)
                     self.emit("activity-added", item)
+                    # Sharing a text or link to the computer is meant to be pasted there.
+                    self.emit("clipboard-received", content)
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
+            case "clipboard.set":
+                await ws.send_str(protocol.build("ack", {"re": msg.id}))
+                log.info("área de transferência recebida de %r", device.name)
+                self.emit("clipboard-received", msg.payload["text"])
             case "transfer.offer":
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
                 await self.transfers.on_message(device.id, msg)
@@ -173,6 +211,15 @@ class Hub:
 
     async def send_link(self, device_id: str, url: str) -> Activity:
         return await self._offer(device_id, "link", url, {"url": url})
+
+    async def send_clipboard(self, text: str) -> int:
+        raw = protocol.build("clipboard.set", {"text": text})
+        protocol.parse(raw)
+        sent = 0
+        for device_id in list(self._sessions):
+            await self._deliver(device_id, raw)
+            sent += 1
+        return sent
 
     async def send_file(self, device_id: str, path: Path) -> Transfer:
         if device_id not in self._sessions:

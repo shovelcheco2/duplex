@@ -7,6 +7,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -100,7 +101,10 @@ class InteropTest {
     private suspend fun exchangeEverything(cred: Credential) {
         val received = Files.createTempDirectory("duplex-phone").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val phone = Phone(cred, "Teste JVM", DirSink(received), scope)
+        var autoAccept = false
+        val phone = Phone(cred, "Teste JVM", DirSink(received), scope, autoAccept = { autoAccept })
+        val events = java.util.concurrent.CopyOnWriteArrayList<PhoneEvent>()
+        scope.launch { phone.events.collect { events.add(it) } }
         try {
             phone.updateStatus(42, true)
             phone.start()
@@ -131,6 +135,18 @@ class InteropTest {
             assertArrayEquals(download, File(received, local.name).readBytes())
             until("resultado no desktop") { cli("transfers").lines().any { incoming.id in it && it.endsWith("done") } }
             local.delete()
+
+            autoAccept = true
+            val again = File(received.parentFile, "duplex-auto-${System.nanoTime()}.bin").also { it.writeBytes(download) }
+            cli("send-file", cred.deviceId, again.path)
+            until("aceite automático no celular") { events.any { it is PhoneEvent.FileReceived && it.item.name == again.name } }
+            assertArrayEquals(download, File(received, again.name).readBytes())
+            again.delete()
+
+            cli("clip", "copiado no computador")
+            until("área de transferência no celular") { events.contains(PhoneEvent.Clipboard("copiado no computador")) }
+            phone.sendClipboard("copiado no celular")
+            until("área de transferência sem histórico") { phone.activity.value.none { it.content == "copiado no celular" } }
 
             phone.unpair()
             assertEquals(Link.Revoked, phone.link.value)

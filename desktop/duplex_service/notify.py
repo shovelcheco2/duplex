@@ -1,0 +1,127 @@
+import logging
+from pathlib import Path
+
+from gi.repository import Gio, GLib
+
+from .hub import Hub, is_media
+from .store import Activity, Transfer
+
+log = logging.getLogger("duplex")
+
+NAME = "org.freedesktop.Notifications"
+PATH = "/org/freedesktop/Notifications"
+APP_NAME = "Duplex"
+ICON = "io.github.shovelcheco2.Duplex"
+PREVIEW = 120
+
+
+def _preview(text: str) -> str:
+    line = " ".join(text.split())
+    return line if len(line) <= PREVIEW else line[: PREVIEW - 1] + "…"
+
+
+def _markup_escape(text: str) -> str:
+    # GNOME Shell renders a subset of markup in the body; untrusted text must not inject it.
+    return GLib.markup_escape_text(text, -1)
+
+
+class Notifier:
+    def __init__(self, hub: Hub, connection: Gio.DBusConnection):
+        self.hub = hub
+        self.connection = connection
+        self._actions: dict[int, dict[str, str]] = {}
+        self._subscriptions = [
+            connection.signal_subscribe(
+                NAME, NAME, signal, PATH, None, Gio.DBusSignalFlags.NONE, handler
+            )
+            for signal, handler in (("ActionInvoked", self._on_action), ("NotificationClosed", self._on_closed))
+        ]
+        hub.subscribe(self._on_event)
+
+    def close(self) -> None:
+        self.hub.unsubscribe(self._on_event)
+        for subscription in self._subscriptions:
+            self.connection.signal_unsubscribe(subscription)
+
+    def _device_name(self, device_id: str) -> str:
+        device = self.hub.store.get(device_id)
+        return device.name if device else "Celular"
+
+    def _on_event(self, event: str, data) -> None:
+        if event == "activity-added" and isinstance(data, Activity) and data.direction == "in":
+            source = self._device_name(data.device_id)
+            if data.kind == "link":
+                self._show(f"Link de {source}", data.content, {"open": ("Abrir", data.content)})
+            else:
+                self._show(f"Texto de {source}", _preview(data.content), {})
+        elif event == "file-received" and isinstance(data, Transfer) and data.path:
+            self._file(data)
+        elif event == "transfer-changed" and isinstance(data, Transfer) and data.direction == "in":
+            if data.state == "offered":
+                self._show(
+                    f"{self._device_name(data.device_id)} quer enviar um arquivo",
+                    f"{data.name}\nAceite na janela do Duplex.",
+                    {"default": ("Abrir o Duplex", "app:")},
+                )
+            elif data.state == "failed":
+                self._show("Falha ao receber arquivo", data.name, {})
+
+    def _file(self, item: Transfer) -> None:
+        uri = Path(item.path).as_uri()
+        title = "Foto recebida" if item.mime.startswith("image/") else "Vídeo recebido" if is_media(item.mime) else "Arquivo recebido"
+        self._show(
+            title,
+            f"{item.name}\nDe {self._device_name(item.device_id)}",
+            {"default": ("Abrir", uri), "open": ("Abrir", uri), "folder": ("Mostrar na pasta", "folder:" + uri)},
+            image=uri if item.mime.startswith("image/") else None,
+        )
+
+    def _show(self, summary: str, body: str, actions: dict[str, tuple[str, str]], image: str | None = None) -> None:
+        flat = [x for key, (label, _target) in actions.items() for x in (key, label)]
+        hints = {"desktop-entry": GLib.Variant("s", ICON)}
+        if image:
+            hints["image-path"] = GLib.Variant("s", image)
+        params = GLib.Variant(
+            "(susssasa{sv}i)", (APP_NAME, 0, ICON, summary, _markup_escape(body), flat, hints, -1)
+        )
+
+        def done(conn, result):
+            try:
+                (notification_id,) = conn.call_finish(result).unpack()
+            except GLib.Error as e:
+                log.debug("notificação recusada: %s", e.message)
+                return
+            if actions:
+                self._actions[notification_id] = {key: target for key, (_label, target) in actions.items()}
+
+        self.connection.call(NAME, PATH, NAME, "Notify", params, GLib.VariantType("(u)"),
+                             Gio.DBusCallFlags.NONE, 5000, None, done)
+
+    def _on_action(self, _conn, _sender, _path, _iface, _signal, params) -> None:
+        notification_id, key = params.unpack()
+        target = self._actions.pop(notification_id, {}).get(key)
+        if target:
+            self._launch(target)
+
+    def _on_closed(self, _conn, _sender, _path, _iface, _signal, params) -> None:
+        self._actions.pop(params.unpack()[0], None)
+
+    def _launch(self, target: str) -> None:
+        try:
+            if target == "app:":
+                self._activate_app()
+            elif target.startswith("folder:"):
+                self.connection.call(
+                    "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
+                    "ShowItems", GLib.Variant("(ass)", ([target.removeprefix("folder:")], "")), None,
+                    Gio.DBusCallFlags.NONE, 5000, None, None,
+                )
+            else:
+                Gio.AppInfo.launch_default_for_uri(target, None)
+        except GLib.Error as e:
+            log.warning("não consegui abrir: %s", e.message)
+
+    def _activate_app(self) -> None:
+        app = Gio.DesktopAppInfo.new(ICON + ".desktop")
+        if app is not None:
+            app.launch([], None)

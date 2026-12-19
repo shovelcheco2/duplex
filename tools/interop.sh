@@ -25,6 +25,10 @@ wait_for "cli status >/dev/null 2>&1"
 mkdir "$work/downloads"
 gdbus call --session -d io.github.shovelcheco2.Duplex.Service -o /io/github/shovelcheco2/Duplex/Service \
     -m io.github.shovelcheco2.Duplex1.SetDownloadDir "$work/downloads" >/dev/null
+gdbus call --session -d io.github.shovelcheco2.Duplex.Service -o /io/github/shovelcheco2/Duplex/Service \
+    -m io.github.shovelcheco2.Duplex1.SetPicturesDir "$work/downloads" >/dev/null
+gdbus call --session -d io.github.shovelcheco2.Duplex.Service -o /io/github/shovelcheco2/Duplex/Service \
+    -m io.github.shovelcheco2.Duplex1.SetAutoAccept false >/dev/null
 
 mkfifo "$work/answers"
 cli pair <"$work/answers" >"$work/pair.log" 2>&1 &
