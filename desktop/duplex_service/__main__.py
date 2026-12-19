@@ -150,6 +150,17 @@ def _send_file(args) -> None:
     print(f"Oferta enviada ({transfer_id}).")
 
 
+def _send(args) -> None:
+    proxy = _bus()
+    (devices,) = _call(proxy, "ListDevices")
+    if not devices:
+        sys.exit("Erro: nenhum celular pareado")
+    target = next((d for d in devices if d["connected"]), devices[0])
+    for path in args.paths:
+        _call(proxy, "SendFile", "ss", target["id"], str(Path(path).resolve()), timeout=600_000)
+    print(f"Enviando {len(args.paths)} arquivo(s) para {target['name']}.")
+
+
 def _clip(args) -> None:
     text = args.text if args.text is not None else sys.stdin.read()
     (sent,) = _call(_bus(), "SendClipboard", "s", text)
@@ -216,6 +227,10 @@ def main() -> None:
         p.add_argument("device_id")
         p.add_argument(field)
         p.set_defaults(run=func)
+
+    p = sub.add_parser("send", help="envia arquivos ao celular pareado")
+    p.add_argument("paths", nargs="+")
+    p.set_defaults(run=_send)
 
     p = sub.add_parser("clip", help="põe um texto na área de transferência dos celulares conectados")
     p.add_argument("text", nargs="?", help="texto (padrão: lê da entrada)")

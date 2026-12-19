@@ -9,6 +9,8 @@ bin=$HOME/.local/bin
 units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 extension_uuid=duplex@shovelcheco2.github.io
 extension_dir=$prefix/gnome-shell/extensions/$extension_uuid
+nautilus_extension=$prefix/nautilus-python/extensions/duplex_nautilus.py
+nautilus_script="$prefix/nautilus/scripts/Enviar com Duplex"
 
 set_extension_enabled() {
     command -v gsettings >/dev/null || return 0
@@ -31,6 +33,7 @@ remove() {
     gnome-extensions disable "$extension_uuid" 2>/dev/null || true
     set_extension_enabled off
     rm -rf "$lib" "$extension_dir"
+    rm -f "$nautilus_extension" "$nautilus_script"
     rm -f "$bin/duplex" "$bin/duplex-service" \
         "$units/duplex.service" \
         "$prefix/dbus-1/services/$app_id.Service.service" \
@@ -93,6 +96,15 @@ else
     set_extension_enabled on
     extension_note="A área de transferência comum começa a funcionar no próximo login."
 fi
+# The menu item needs nautilus-python; without it, the same action lives under Scripts.
+if ls /usr/lib/*/nautilus/extensions-4/libnautilus-python.so >/dev/null 2>&1; then
+    install -Dm644 "$source_dir/nautilus/duplex_nautilus.py" "$nautilus_extension"
+    rm -f "$nautilus_script"
+    nautilus_note=""
+else
+    install -Dm755 "$source_dir/nautilus/enviar-com-duplex.sh" "$nautilus_script"
+    nautilus_note="Arquivos: clique direito → Scripts → Enviar com Duplex. Para o item direto no menu: sudo apt install python3-nautilus e rode o instalador de novo."
+fi
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$prefix/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$prefix/icons/hicolor" 2>/dev/null || true
 
@@ -105,5 +117,6 @@ else
     echo "Sem systemd de usuário: inicie o serviço com duplex-service serve."
 fi
 echo "$extension_note"
+[ -z "$nautilus_note" ] || echo "$nautilus_note"
 echo "Pronto. Abra o Duplex pelo menu de aplicativos."
 case ":$PATH:" in *":$bin:"*) ;; *) echo "Obs.: $bin não está no PATH." ;; esac

@@ -66,7 +66,7 @@ No computador, abra o Duplex e clique em **Parear celular**. No celular, abra o 
 
 - **Fotos e arquivos do celular:** em qualquer app, Compartilhar → **Duplex** (ou o atalho com o nome do computador na linha de cima). O arquivo vai direto, sem abrir o app.
 - **Copiar e colar:** copiou no computador, cola no celular. No celular, copie e toque no bloco **Enviar copiado** nas configurações rápidas (adicione-o pelo lápis do painel). Texto ou link compartilhado também já cai na área de transferência do computador.
-- **Do computador:** **Enviar arquivo**, **Enviar texto** ou **Enviar link** na janela.
+- **Do computador:** clique direito no arquivo no Arquivos (Nautilus) → **Enviar para** o celular, ou **Enviar arquivo**, **Enviar texto** e **Enviar link** na janela. Sem o pacote `python3-nautilus`, o item fica em clique direito → Scripts → Enviar com Duplex.
 
 Fotos e vídeos vão para Imagens/Duplex e o resto para Downloads (no celular, Downloads/Duplex). Por padrão, arquivos do aparelho pareado entram sem pedir aceite; dá para mudar nas Preferências e no app. Um arquivo nunca substitui outro com o mesmo nome: o Duplex acrescenta um número.
 
@@ -91,6 +91,7 @@ Fotos e vídeos vão para Imagens/Duplex e o resto para Downloads (no celular, D
 | `pair` | mostra o QR no terminal e pergunta o aceite |
 | `send-text ID TEXTO`, `send-link ID URL`, `send-file ID ARQUIVO` | envia ao celular |
 | `clip [TEXTO]` | põe o texto (ou a entrada) na área de transferência do celular |
+| `send ARQUIVO…` | envia arquivos ao celular pareado |
 | `transfers`, `accept ID`, `reject ID`, `cancel ID` | lista e controla transferências |
 | `revoke ID` | remove um pareamento |
 
