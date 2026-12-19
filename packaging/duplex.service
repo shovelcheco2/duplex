@@ -10,7 +10,6 @@ ExecStart=@BINDIR@/duplex-service serve
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
-PrivateTmp=yes
 ProtectSystem=strict
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
