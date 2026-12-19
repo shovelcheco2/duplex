@@ -13,6 +13,8 @@ PATH = "/org/freedesktop/Notifications"
 APP_NAME = "Duplex"
 ICON = "io.github.shovelcheco2.Duplex"
 PREVIEW = 120
+# Files of one share arrive one after another; they become a single notification.
+BATCH_MS = 1500
 
 
 def _preview(text: str) -> str:
@@ -30,6 +32,8 @@ class Notifier:
         self.hub = hub
         self.connection = connection
         self._actions: dict[int, dict[str, str]] = {}
+        self._batches: dict[str, list[Transfer]] = {}
+        self._timers: dict[str, int] = {}
         self._subscriptions = [
             connection.signal_subscribe(
                 NAME, NAME, signal, PATH, None, Gio.DBusSignalFlags.NONE, handler
@@ -40,6 +44,9 @@ class Notifier:
 
     def close(self) -> None:
         self.hub.unsubscribe(self._on_event)
+        for timer in self._timers.values():
+            GLib.source_remove(timer)
+        self._timers.clear()
         for subscription in self._subscriptions:
             self.connection.signal_unsubscribe(subscription)
 
@@ -55,7 +62,7 @@ class Notifier:
             else:
                 self._show(f"Texto de {source}", _preview(data.content), {})
         elif event == "file-received" and isinstance(data, Transfer) and data.path:
-            self._file(data)
+            self._batch(data)
         elif event == "transfer-changed" and isinstance(data, Transfer) and data.direction == "in":
             if data.state == "offered":
                 self._show(
@@ -65,6 +72,40 @@ class Notifier:
                 )
             elif data.state == "failed":
                 self._show("Falha ao receber arquivo", data.name, {})
+
+    def _batch(self, item: Transfer) -> None:
+        self._batches.setdefault(item.device_id, []).append(item)
+        if item.device_id in self._timers:
+            GLib.source_remove(self._timers[item.device_id])
+        self._timers[item.device_id] = GLib.timeout_add(BATCH_MS, self._flush, item.device_id)
+
+    def _flush(self, device_id: str) -> bool:
+        self._timers.pop(device_id, None)
+        items = self._batches.pop(device_id, [])
+        if len(items) == 1:
+            self._file(items[0])
+        elif items:
+            self._files(items)
+        return GLib.SOURCE_REMOVE
+
+    def _files(self, items: list[Transfer]) -> None:
+        uris = [Path(i.path).as_uri() for i in items]
+        if all(i.mime.startswith("image/") for i in items):
+            title = f"{len(items)} fotos recebidas"
+        elif all(is_media(i.mime) for i in items):
+            title = f"{len(items)} fotos e vídeos recebidos"
+        else:
+            title = f"{len(items)} arquivos recebidos"
+        folders = sorted({str(Path(i.path).parent) for i in items})
+        where = folders[0].replace(str(Path.home()), "~", 1) if len(folders) == 1 else "pastas diferentes"
+        first_image = next((u for u, i in zip(uris, items) if i.mime.startswith("image/")), None)
+        show = "folder:" + "\n".join(uris)
+        self._show(
+            title,
+            f"De {self._device_name(items[0].device_id)}, em {where}",
+            {"default": ("Mostrar na pasta", show), "folder": ("Mostrar na pasta", show)},
+            image=first_image,
+        )
 
     def _file(self, item: Transfer) -> None:
         uri = Path(item.path).as_uri()
@@ -113,7 +154,7 @@ class Notifier:
             elif target.startswith("folder:"):
                 self.connection.call(
                     "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
-                    "ShowItems", GLib.Variant("(ass)", ([target.removeprefix("folder:")], "")), None,
+                    "ShowItems", GLib.Variant("(ass)", (target.removeprefix("folder:").split("\n"), "")), None,
                     Gio.DBusCallFlags.NONE, 5000, None, None,
                 )
             else:
