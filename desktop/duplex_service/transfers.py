@@ -271,6 +271,10 @@ class Transfers:
             raise TransferError(404, "not_found")
         if item.state in ("cancelled", "expired"):
             raise TransferError(410, "cancelled")
+        # The accept travels on the WebSocket and the GET on its own connection, so the GET can win
+        # the race; coming from the device the offer was made to, it is an acceptance by itself.
+        if direction == "out" and item.direction == "out" and item.state == "offered":
+            item = self._update(transfer_id, state="accepted")
         if item.direction != direction or item.state != "accepted":
             raise TransferError(409, "bad_state")
         return item

@@ -275,7 +275,6 @@ def test_download_to_phone(tmp_path):
                 assert offer.payload["name"] == "planilha.ods" and offer.payload["size"] == len(data)
                 assert offer.payload["sha256"] == hashlib.sha256(data).hexdigest()
                 await ws.send_str(protocol.build("ack", {"re": offer.id}))
-                assert (await get(port, cred, item.id))[0] == 409
                 await ws.send_str(protocol.build("transfer.accept", {"transfer_id": item.id}))
                 await ws.send_str(protocol.build("ping", {}))
                 await receive(ws)

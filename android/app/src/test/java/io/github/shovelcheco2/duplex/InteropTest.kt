@@ -143,6 +143,18 @@ class InteropTest {
             assertArrayEquals(download, File(received, again.name).readBytes())
             again.delete()
 
+            phone.stop()
+            until("celular desconectado") { phone.link.value == Link.Offline }
+            delay(300)
+            val waiting = File(received.parentFile, "duplex-espera-${System.nanoTime()}.bin").also { it.writeBytes(download) }
+            cli("send-file", cred.deviceId, waiting.path)
+            cli("clip", "copiado com o celular fora")
+            phone.start()
+            until("arquivo guardado chega ao reconectar") { events.any { it is PhoneEvent.FileReceived && it.item.name == waiting.name } }
+            until("área de transferência guardada") { events.contains(PhoneEvent.Clipboard("copiado com o celular fora")) }
+            assertArrayEquals(download, File(received, waiting.name).readBytes())
+            waiting.delete()
+
             cli("clip", "copiado no computador")
             until("área de transferência no celular") { events.contains(PhoneEvent.Clipboard("copiado no computador")) }
             phone.sendClipboard("copiado no celular")

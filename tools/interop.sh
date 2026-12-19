@@ -6,9 +6,12 @@ if [ -z "${DUPLEX_INTEROP_BUS:-}" ]; then
     DUPLEX_INTEROP_BUS=1 exec dbus-run-session -- "$0" "$@"
 fi
 
+# Compile first: the pairing window is only 2 minutes.
+(cd "$root/android" && ./gradlew --quiet :app:compileDebugUnitTestKotlin)
+
 work=$(mktemp -d)
 cli() { XDG_DATA_HOME="$work/data" PYTHONPATH="$root/desktop" "$root/.venv/bin/python" -u -m duplex_service "$@"; }
-trap 'kill "$server" "$pairing" "${approver:-}" 2>/dev/null || true; exec 3>&-; rm -rf "$work"' EXIT
+trap '[ -f "$work/serve.log" ] && tail -40 "$work/serve.log" >&2; kill "$server" "$pairing" "${approver:-}" 2>/dev/null || true; exec 3>&-; rm -rf "$work"' EXIT
 wait_for() {
     for _ in $(seq 100); do
         if eval "$1"; then return 0; fi
