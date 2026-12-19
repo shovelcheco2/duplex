@@ -1,5 +1,6 @@
 # Duplex
 
+[![Versão](https://img.shields.io/github/v/release/shovelcheco2/duplex?label=vers%C3%A3o)](https://github.com/shovelcheco2/duplex/releases/latest)
 [![Plataforma](https://img.shields.io/badge/plataforma-GNOME%20%2B%20Android%2014%2B-informational)](#requisitos)
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 
@@ -26,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/shovelcheco2/duplex/main/instalar.s
 
 Instala em `~/.local`, sem `sudo`: o app no menu, o serviço de usuário do systemd (inicia com a sessão) e um ambiente Python próprio com as dependências. Do repositório clonado, o mesmo vale com `./instalar.sh`.
 
-O app Android ainda não tem release: compile o APK (ver [Desenvolvimento](#desenvolvimento)) e instale com `adb install`.
+No celular, baixe o `duplex-X.Y.Z.apk` da [última release](https://github.com/shovelcheco2/duplex/releases/latest) e instale (o Android pede para permitir apps de fora da Play Store).
 
 Para rodar sem instalar, a partir do repositório:
 

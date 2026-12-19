@@ -181,7 +181,6 @@ class Window(Adw.ApplicationWindow):
     def _call(self, method, signature=None, *args, done=None, **kwargs):
         self.client.call(method, signature, *args, done=done, failed=self.toast, **kwargs)
 
-    # Service state
 
     def _on_owner(self, running: bool) -> None:
         if running:
@@ -363,7 +362,6 @@ class Window(Adw.ApplicationWindow):
             row.add_suffix(folder)
         return row
 
-    # Actions
 
     def _copy(self, text: str) -> None:
         self.get_clipboard().set(text)
@@ -480,7 +478,6 @@ class Window(Adw.ApplicationWindow):
         dialog.connect("response", lambda _d, r: r == "revoke" and self._call("Revoke", "s", device["id"]))
         dialog.present(self)
 
-    # Pairing
 
     def _start_pairing(self) -> None:
         self._call("StartPairing", done=lambda r: self._show_pairing(r[0]))
@@ -565,7 +562,6 @@ class Window(Adw.ApplicationWindow):
             self._confirm_dialog = None
         self.toast("Celular pareado" if accepted else "Pareamento recusado")
 
-    # Preferences
 
     def _show_preferences(self) -> None:
         prefs = Adw.PreferencesDialog()

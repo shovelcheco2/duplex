@@ -14,7 +14,32 @@ android {
         minSdk = 34
         targetSdk = 36
         versionCode = 1
-        versionName = "0.0.1"
+        versionName = "0.1.0"
+    }
+
+    // Release key lives outside the repo (~/.gradle/gradle.properties); without it the debug key is used.
+    val duplexStore = providers.gradleProperty("DUPLEX_STORE_FILE").orNull
+    signingConfigs {
+        if (duplexStore != null) {
+            create("duplex") {
+                storeFile = file(duplexStore)
+                storePassword = providers.gradleProperty("DUPLEX_STORE_PASSWORD").get()
+                keyAlias = providers.gradleProperty("DUPLEX_KEY_ALIAS").get()
+                keyPassword = providers.gradleProperty("DUPLEX_KEY_PASSWORD").get()
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.findByName("duplex") ?: signingConfigs.getByName("debug")
+        }
     }
 
     buildFeatures {

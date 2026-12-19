@@ -149,7 +149,6 @@ class Transfers:
         if task is not None and task is not asyncio.current_task():
             task.cancel()
 
-    # Messages from the phone
 
     async def on_message(self, device_id: str, msg: protocol.Message) -> None:
         transfer_id = msg.payload["transfer_id"]
@@ -206,7 +205,6 @@ class Transfers:
             return "no_space"
         return None
 
-    # Decisions from the user
 
     async def accept(self, transfer_id: str) -> Transfer:
         item = self._require(transfer_id, "in", "offered")
@@ -257,7 +255,6 @@ class Transfers:
         await offer(device_id, raw)
         return item
 
-    # Content routes
 
     def _for_content(self, device_id: str, transfer_id: str, direction: str) -> Transfer:
         item = self._items.get(transfer_id)

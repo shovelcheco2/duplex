@@ -282,7 +282,6 @@ class Phone(
             .forEach { finish(it.id, TransferState.FAILED, "io_error") }
     }
 
-    // Messages
 
     suspend fun sendText(text: String) = offer("text", text, JSONObject().put("text", text))
 
@@ -318,7 +317,6 @@ class Phone(
         _transfers.update { list -> list.filter { !it.state.finished } }
     }
 
-    // Outgoing files
 
     suspend fun sendFile(source: Source): TransferItem = withContext(Dispatchers.IO) {
         if (!Protocol.validFileName(source.name)) throw DuplexException("Nome de arquivo não aceito: ${source.name}")
@@ -408,7 +406,6 @@ class Phone(
         fun total() = done
     }
 
-    // Incoming files
 
     suspend fun accept(id: String) = lock.withLock {
         val item = _transfers.value.find { it.id == id && it.incoming && it.state == TransferState.OFFERED } ?: return@withLock
@@ -493,7 +490,6 @@ class Phone(
         }
     }
 
-    // Unpairing from the phone
 
     suspend fun unpair() = withContext(Dispatchers.IO) {
         val request = auth(Request.Builder().url(url("/v1/device")).delete()).build()
