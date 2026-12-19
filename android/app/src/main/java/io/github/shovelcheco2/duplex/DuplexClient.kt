@@ -40,7 +40,7 @@ data class PingResult(val serverName: String, val millis: Double)
 private fun url(host: String, port: Int, path: String): HttpUrl =
     HttpUrl.Builder().scheme("https").host(host).port(port).encodedPath(path).build()
 
-private fun IOException.describe(): String = when {
+internal fun IOException.describe(): String = when {
     generateSequence<Throwable>(this) { it.cause }.any { it is PinMismatchException } ->
         "O certificado do computador não confere com o código de pareamento"
     this is SSLHandshakeException -> "Falha na conexão segura com o computador"

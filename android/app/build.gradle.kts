@@ -31,7 +31,9 @@ android {
             val fixtures = rootProject.file("../protocol/fixtures")
             it.inputs.dir(fixtures)
             it.systemProperty("duplex.fixtures", fixtures.absolutePath)
-            System.getenv("DUPLEX_PAIR_URI")?.let { uri -> it.environment("DUPLEX_PAIR_URI", uri) }
+            for (name in listOf("DUPLEX_PAIR_URI", "DUPLEX_ROOT", "DUPLEX_DATA", "DUPLEX_DOWNLOADS", "DBUS_SESSION_BUS_ADDRESS")) {
+                System.getenv(name)?.let { value -> it.environment(name, value) }
+            }
         }
     }
 }

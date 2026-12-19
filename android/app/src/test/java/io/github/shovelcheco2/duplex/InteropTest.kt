@@ -1,13 +1,28 @@
 package io.github.shovelcheco2.duplex
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import kotlin.random.Random
 
 // Talks to a real desktop service started by tools/interop.sh, which also
-// approves the pairing request. Skipped when DUPLEX_PAIR_URI is not set.
+// approves the pairing request and lets the test drive the desktop through its
+// CLI. Skipped when DUPLEX_PAIR_URI is not set.
 class InteropTest {
     private val uri = System.getenv("DUPLEX_PAIR_URI")
 
@@ -16,7 +31,7 @@ class InteropTest {
             ?: throw AssertionError("expected DuplexException")
 
     @Test
-    fun pairsAndPingsWithPinnedCertificate() = runBlocking {
+    fun pairsWithPinnedCertificateThenExchangesEverything() = runBlocking {
         assumeTrue(uri != null)
         val info = parsePairingUri(uri!!)
 
@@ -38,5 +53,92 @@ class InteropTest {
 
         val badToken = failure { DuplexClient.ping(cred.copy(token = "x".repeat(43)), "Teste JVM") }
         assertTrue(badToken.revoked)
+
+        if (System.getenv("DUPLEX_ROOT") != null) exchangeEverything(cred)
+    }
+
+    private class Bytes(override val name: String, private val data: ByteArray) : Source {
+        override val size = data.size.toLong()
+        override val mime = "application/octet-stream"
+        override fun open(): InputStream = data.inputStream()
+    }
+
+    private class DirSink(private val dir: File) : Sink {
+        override fun create(name: String, mime: String): Sink.Pending {
+            val part = File(dir, "$name.part")
+            return object : Sink.Pending {
+                override val output: OutputStream = FileOutputStream(part)
+                override fun commit(): String = File(dir, name).also { part.renameTo(it) }.path
+                override fun discard() {
+                    part.delete()
+                }
+            }
+        }
+    }
+
+    private fun cli(vararg args: String): String {
+        val root = System.getenv("DUPLEX_ROOT")!!
+        val process = ProcessBuilder(listOf("$root/.venv/bin/python", "-m", "duplex_service") + args)
+            .redirectErrorStream(true)
+            .also {
+                it.environment()["PYTHONPATH"] = "$root/desktop"
+                it.environment()["XDG_DATA_HOME"] = System.getenv("DUPLEX_DATA")!!
+            }
+            .start()
+        val out = process.inputStream.bufferedReader().readText()
+        assertEquals(out, 0, process.waitFor())
+        return out
+    }
+
+    private suspend fun until(what: String, check: () -> Boolean) {
+        withTimeout(10_000) {
+            while (!check()) delay(50)
+        }
+        assertTrue(what, check())
+    }
+
+    private suspend fun exchangeEverything(cred: Credential) {
+        val received = Files.createTempDirectory("duplex-phone").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val phone = Phone(cred, "Teste JVM", DirSink(received), scope)
+        try {
+            phone.updateStatus(42, true)
+            phone.start()
+            withTimeout(10_000) { phone.link.first { it == Link.Online } }
+            until("bateria no desktop") { cli("status").contains("Teste JVM  conectado, bateria 42%") }
+
+            val sent = phone.sendText("olá do celular")
+            until("texto entregue") { phone.activity.value.first { it.id == sent.id }.delivered }
+
+            cli("send-text", cred.deviceId, "olá do computador")
+            until("texto recebido") { phone.activity.value.any { it.incoming && it.content == "olá do computador" } }
+
+            val upload = Random(1).nextBytes(300_000)
+            val offer = phone.sendFile(Bytes("foto do celular.bin", upload))
+            until("oferta no desktop") { cli("transfers").contains(offer.id) }
+            cli("accept", offer.id)
+            until("upload concluído") { phone.transfers.value.first { it.id == offer.id }.state == TransferState.DONE }
+            val stored = File(System.getenv("DUPLEX_DOWNLOADS")!!, "foto do celular.bin")
+            assertArrayEquals(upload, stored.readBytes())
+
+            val download = Random(2).nextBytes(500_000)
+            val local = File(received.parentFile, "duplex-desktop-${System.nanoTime()}.bin").also { it.writeBytes(download) }
+            cli("send-file", cred.deviceId, local.path)
+            until("oferta no celular") { phone.transfers.value.any { it.incoming && it.state == TransferState.OFFERED } }
+            val incoming = phone.transfers.value.first { it.incoming }
+            phone.accept(incoming.id)
+            until("download concluído") { phone.transfers.value.first { it.id == incoming.id }.state == TransferState.DONE }
+            assertArrayEquals(download, File(received, local.name).readBytes())
+            until("resultado no desktop") { cli("transfers").lines().any { incoming.id in it && it.endsWith("done") } }
+            local.delete()
+
+            phone.unpair()
+            assertEquals(Link.Revoked, phone.link.value)
+            assertTrue(cli("status").contains("Nenhum dispositivo pareado."))
+        } finally {
+            phone.stop()
+            scope.cancel()
+            received.deleteRecursively()
+        }
     }
 }

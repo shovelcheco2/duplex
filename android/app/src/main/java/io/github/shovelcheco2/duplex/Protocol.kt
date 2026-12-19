@@ -58,6 +58,8 @@ object Protocol {
             value.allPrintable() &&
             value.none { it == '/' || it == '\\' }
 
+    fun validMime(value: String): Boolean = value.length <= 127 && mime.matches(value)
+
     fun validUrl(value: Any?): Boolean {
         if (value !is String || value.length() !in 1..MAX_URL_LENGTH) return false
         if (!value.allPrintable() || ' ' in value) return false
@@ -148,7 +150,7 @@ object Protocol {
                 validFileName(p.get("name")) &&
                 isInt(p.get("size"), 0L..MAX_FILE_SIZE) &&
                 hash != null && sha256.matches(hash) &&
-                type != null && type.length <= 127 && mime.matches(type)
+                type != null && validMime(type)
         },
         "transfer.accept" to ::transferRef,
         "transfer.cancel" to ::transferRef,

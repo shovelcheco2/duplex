@@ -1,0 +1,512 @@
+package io.github.shovelcheco2.duplex
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.BufferedSink
+import org.json.JSONObject
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+sealed interface Link {
+    data object Offline : Link
+    data object Connecting : Link
+    data object Online : Link
+    data class Failed(val message: String) : Link
+    data object Revoked : Link
+}
+
+data class Activity(
+    val id: String,
+    val incoming: Boolean,
+    val kind: String,
+    val content: String,
+    val at: Long,
+    val delivered: Boolean,
+)
+
+enum class TransferState(val finished: Boolean) {
+    OFFERED(false), ACCEPTED(false), TRANSFERRING(false),
+    DONE(true), REJECTED(true), CANCELLED(true), FAILED(true),
+}
+
+data class TransferItem(
+    val id: String,
+    val incoming: Boolean,
+    val name: String,
+    val size: Long,
+    val mime: String,
+    val state: TransferState,
+    val transferred: Long = 0,
+    val code: String? = null,
+    val location: String? = null,
+)
+
+/** Something the phone can send: read twice, once to hash and once to upload. */
+interface Source {
+    val name: String
+    val size: Long
+    val mime: String
+    fun open(): InputStream
+}
+
+/** Where a received file goes; Android uses MediaStore, tests use a directory. */
+interface Sink {
+    fun create(name: String, mime: String): Pending
+
+    interface Pending {
+        val output: OutputStream
+        fun commit(): String
+        fun discard()
+    }
+}
+
+private const val CHUNK = 64 * 1024
+private const val PROGRESS_EVERY_MS = 200L
+private val RECONNECT_DELAYS = listOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L)
+
+private fun sha256Hex(digest: MessageDigest) = digest.digest().joinToString("") { "%02x".format(it) }
+
+// Blocking OkHttp calls ignore coroutine cancellation; cancelling the call closes its socket.
+private suspend fun Call.executeCancellable(): Response {
+    kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { cancel() }
+    return execute()
+}
+
+class Phone(
+    private val credential: Credential,
+    private val deviceName: String,
+    private val sink: Sink,
+    private val scope: CoroutineScope,
+    base: OkHttpClient = OkHttpClient(),
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val http = base.newBuilder()
+        .pinnedTo(credential.fingerprint)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val _link = MutableStateFlow<Link>(Link.Offline)
+    val link: StateFlow<Link> = _link.asStateFlow()
+
+    private val _activity = MutableStateFlow<List<Activity>>(emptyList())
+    val activity: StateFlow<List<Activity>> = _activity.asStateFlow()
+
+    private val _transfers = MutableStateFlow<List<TransferItem>>(emptyList())
+    val transfers: StateFlow<List<TransferItem>> = _transfers.asStateFlow()
+
+    val serverName: String get() = credential.serverName
+
+    private var socket: WebSocket? = null
+    private var runner: Job? = null
+    private val seen = LinkedHashSet<String>()
+    private val outbox = LinkedHashMap<String, String>()
+    private val lock = Mutex()
+    private val sources = HashMap<String, Source>()
+    private val jobs = HashMap<String, Job>()
+    private val expectedHashes = HashMap<String, String>()
+    private var lastStatus: Pair<Int, Boolean>? = null
+    @Volatile private var failures = 0
+    // One consumer keeps messages in arrival order; OkHttp calls back on its own thread.
+    private val inbox = Channel<Pair<WebSocket, String>>(Channel.UNLIMITED)
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            for ((ws, raw) in inbox) lock.withLock { handle(ws, raw) }
+        }
+    }
+
+    private fun auth(builder: Request.Builder) =
+        builder.header("Authorization", "Bearer ${credential.deviceId}.${credential.token}")
+
+    private fun url(path: String) =
+        okhttp3.HttpUrl.Builder().scheme("https").host(credential.host).port(credential.port).encodedPath(path).build()
+
+    fun start() {
+        if (runner?.isActive == true || _link.value == Link.Revoked) return
+        runner = scope.launch(Dispatchers.IO) { connectLoop() }
+    }
+
+    fun stop() {
+        runner?.cancel()
+        runner = null
+        socket?.close(1000, null)
+        socket = null
+        if (_link.value != Link.Revoked) _link.value = Link.Offline
+    }
+
+    private suspend fun connectLoop() {
+        while (scope.isActive && _link.value != Link.Revoked) {
+            _link.value = Link.Connecting
+            val closed = CompletableDeferred<Link>()
+            val request = auth(Request.Builder().url(url("/v1/events"))).build()
+            val ws = http.newWebSocket(request, Listener(closed))
+            socket = ws
+            val outcome = closed.await()
+            socket = null
+            lock.withLock { failOpenTransfers() }
+            _link.value = outcome
+            if (outcome == Link.Revoked) return
+            val wait = RECONNECT_DELAYS[minOf(failures, RECONNECT_DELAYS.lastIndex)]
+            failures++
+            delay(wait)
+        }
+    }
+
+    private inner class Listener(private val closed: CompletableDeferred<Link>) : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            webSocket.send(Protocol.hello(deviceName))
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            inbox.trySend(webSocket to text)
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(code, null)
+            closed.complete(
+                when (code) {
+                    4401 -> Link.Revoked
+                    4409 -> Link.Failed("Outra conexão deste celular assumiu")
+                    else -> Link.Failed("O computador encerrou a conexão")
+                },
+            )
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            closed.complete(
+                when {
+                    response?.code == 401 -> Link.Revoked
+                    t is IOException -> Link.Failed(t.describe())
+                    else -> Link.Failed("Falha na conexão")
+                },
+            )
+        }
+    }
+
+    private fun send(raw: String): Boolean = socket?.send(raw) ?: false
+
+    private fun handle(ws: WebSocket, raw: String) {
+        val msg = try {
+            Protocol.parse(raw)
+        } catch (e: Protocol.Error) {
+            return
+        }
+        when (msg.type) {
+            "hello" -> {
+                failures = 0
+                _link.value = Link.Online
+                lastStatus?.let { ws.send(statusMessage(it)) }
+                outbox.values.forEach { ws.send(it) }
+            }
+            "ping" -> ws.send(Protocol.build("pong", JSONObject().put("re", msg.id)))
+            "ack" -> acknowledged(msg.payload.getString("re"))
+            "text.offer", "link.offer" -> {
+                if (remember(msg.id)) {
+                    val kind = msg.type.substringBefore('.')
+                    val content = msg.payload.getString(if (kind == "text") "text" else "url")
+                    _activity.update { listOf(Activity(msg.id, true, kind, content, clock(), true)) + it }
+                }
+                ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
+            }
+            "transfer.offer" -> {
+                ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
+                val p = msg.payload
+                val id = p.getString("transfer_id")
+                if (_transfers.value.none { it.id == id }) {
+                    val item = TransferItem(id, true, p.getString("name"), p.getLong("size"), p.getString("mime"), TransferState.OFFERED)
+                    expectedHashes[id] = p.getString("sha256")
+                    _transfers.update { listOf(item) + it }
+                }
+            }
+            "transfer.accept" -> startUpload(msg.payload.getString("transfer_id"))
+            "transfer.reject" -> finish(msg.payload.getString("transfer_id"), TransferState.REJECTED, msg.payload.getString("reason"))
+            "transfer.cancel" -> {
+                val id = msg.payload.getString("transfer_id")
+                jobs.remove(id)?.cancel()
+                finish(id, TransferState.CANCELLED, null)
+            }
+        }
+    }
+
+    private fun remember(id: String): Boolean {
+        if (!seen.add(id)) return false
+        if (seen.size > 1000) seen.remove(seen.first())
+        return true
+    }
+
+    private fun acknowledged(id: String) {
+        outbox.remove(id)
+        _activity.update { list -> list.map { if (it.id == id) it.copy(delivered = true) else it } }
+    }
+
+    private fun update(id: String, change: (TransferItem) -> TransferItem) =
+        _transfers.update { list -> list.map { if (it.id == id) change(it) else it } }
+
+    private fun finish(id: String, state: TransferState, code: String?, location: String? = null) {
+        sources.remove(id)
+        expectedHashes.remove(id)
+        update(id) { if (it.state.finished) it else it.copy(state = state, code = code, location = location ?: it.location) }
+    }
+
+    private fun failOpenTransfers() {
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        _transfers.value.filter { !it.state.finished && it.state != TransferState.OFFERED }
+            .forEach { finish(it.id, TransferState.FAILED, "io_error") }
+    }
+
+    // Messages
+
+    suspend fun sendText(text: String) = offer("text", text, JSONObject().put("text", text))
+
+    suspend fun sendLink(url: String) = offer("link", url, JSONObject().put("url", url))
+
+    // Unacknowledged offers stay in the outbox and go again after the next hello.
+    private suspend fun offer(kind: String, content: String, payload: JSONObject): Activity = lock.withLock {
+        val raw = Protocol.build("$kind.offer", payload)
+        val msg = try {
+            Protocol.parse(raw)
+        } catch (e: Protocol.Error) {
+            throw DuplexException(if (kind == "text") "Texto vazio ou longo demais" else "Link não aceito")
+        }
+        val item = Activity(msg.id, false, kind, content, clock(), false)
+        outbox[msg.id] = raw
+        _activity.update { listOf(item) + it }
+        send(raw)
+        item
+    }
+
+    private fun statusMessage(status: Pair<Int, Boolean>) =
+        Protocol.build("device.status", JSONObject().put("battery", status.first).put("charging", status.second))
+
+    fun updateStatus(battery: Int, charging: Boolean) {
+        val status = battery.coerceIn(0, 100) to charging
+        if (status == lastStatus) return
+        lastStatus = status
+        if (_link.value == Link.Online) send(statusMessage(status))
+    }
+
+    fun clearHistory() {
+        _activity.value = emptyList()
+        _transfers.update { list -> list.filter { !it.state.finished } }
+    }
+
+    // Outgoing files
+
+    suspend fun sendFile(source: Source): TransferItem = withContext(Dispatchers.IO) {
+        if (!Protocol.validFileName(source.name)) throw DuplexException("Nome de arquivo não aceito: ${source.name}")
+        val digest = MessageDigest.getInstance("SHA-256")
+        var counted = 0L
+        source.open().use { input ->
+            val buffer = ByteArray(CHUNK)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+                counted += n
+            }
+        }
+        if (counted != source.size) throw DuplexException("O tamanho do arquivo mudou durante a leitura")
+        val id = UUID.randomUUID().toString()
+        val payload = JSONObject()
+            .put("transfer_id", id)
+            .put("name", source.name)
+            .put("size", source.size)
+            .put("sha256", sha256Hex(digest))
+            .put("mime", source.mime.takeIf(Protocol::validMime) ?: "application/octet-stream")
+        val raw = Protocol.build("transfer.offer", payload)
+        val item = TransferItem(id, false, source.name, source.size, payload.getString("mime"), TransferState.OFFERED)
+        lock.withLock {
+            sources[id] = source
+            outbox[Protocol.parse(raw).id] = raw
+            _transfers.update { listOf(item) + it }
+        }
+        if (!send(raw)) throw DuplexException("O computador não está conectado")
+        item
+    }
+
+    private fun startUpload(id: String) {
+        val source = sources[id] ?: return
+        update(id) { it.copy(state = TransferState.TRANSFERRING) }
+        jobs[id] = scope.launch(Dispatchers.IO) {
+            val body = object : RequestBody() {
+                override fun contentType() = source.mime.toMediaTypeOrNull()
+                override fun contentLength() = source.size
+                override fun writeTo(sink: BufferedSink) {
+                    val progress = Progress(id)
+                    source.open().use { input ->
+                        val buffer = ByteArray(CHUNK)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            sink.write(buffer, 0, n)
+                            progress.add(n)
+                        }
+                    }
+                }
+            }
+            val request = auth(Request.Builder().url(url("/v1/transfers/$id/content")).put(body)).build()
+            val outcome = runCatching {
+                http.newCall(request).executeCancellable().use { response ->
+                    if (response.code == 204) null
+                    else runCatching { JSONObject(response.body.string()).getString("error") }.getOrDefault("io_error")
+                }
+            }
+            withContext(NonCancellable) {
+                lock.withLock {
+                    jobs.remove(id)
+                    outcome.fold(
+                        onSuccess = { code -> finish(id, if (code == null) TransferState.DONE else TransferState.FAILED, code) },
+                        onFailure = { if (_transfers.value.find { it.id == id }?.state?.finished != true) finish(id, TransferState.FAILED, "io_error") },
+                    )
+                }
+            }
+        }
+    }
+
+    private inner class Progress(private val id: String) {
+        private var done = 0L
+        private var reported = 0L
+
+        fun add(n: Int) {
+            done += n
+            val now = clock()
+            if (now - reported >= PROGRESS_EVERY_MS) {
+                reported = now
+                val value = done
+                update(id) { it.copy(transferred = value) }
+            }
+        }
+
+        fun total() = done
+    }
+
+    // Incoming files
+
+    suspend fun accept(id: String) = lock.withLock {
+        val item = _transfers.value.find { it.id == id && it.incoming && it.state == TransferState.OFFERED } ?: return@withLock
+        if (!send(Protocol.build("transfer.accept", JSONObject().put("transfer_id", id)))) {
+            throw DuplexException("O computador não está conectado")
+        }
+        update(id) { it.copy(state = TransferState.TRANSFERRING) }
+        val expected = expectedHashes[id] ?: return@withLock
+        jobs[id] = scope.launch(Dispatchers.IO) { download(item, expected) }
+    }
+
+    suspend fun reject(id: String) = lock.withLock {
+        val item = _transfers.value.find { it.id == id && it.incoming && it.state == TransferState.OFFERED } ?: return@withLock
+        send(Protocol.build("transfer.reject", JSONObject().put("transfer_id", item.id).put("reason", "declined")))
+        finish(id, TransferState.REJECTED, "declined")
+    }
+
+    suspend fun cancel(id: String) = lock.withLock {
+        val item = _transfers.value.find { it.id == id && !it.state.finished } ?: return@withLock
+        send(Protocol.build("transfer.cancel", JSONObject().put("transfer_id", item.id)))
+        jobs.remove(id)?.cancel()
+        finish(id, TransferState.CANCELLED, null)
+    }
+
+    private suspend fun download(item: TransferItem, expected: String) {
+        val request = auth(Request.Builder().url(url("/v1/transfers/${item.id}/content"))).build()
+        var pending: Sink.Pending? = null
+        var code: String? = "io_error"
+        var location: String? = null
+        try {
+            http.newCall(request).executeCancellable().use { response ->
+                if (response.code != 200) {
+                    code = runCatching { JSONObject(response.body.string()).getString("error") }.getOrDefault("io_error")
+                    return@use
+                }
+                val target = sink.create(item.name, item.mime)
+                pending = target
+                val digest = MessageDigest.getInstance("SHA-256")
+                val progress = Progress(item.id)
+                val buffer = ByteArray(CHUNK)
+                response.body.byteStream().use { input ->
+                    target.output.use { out ->
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            if (progress.total() + n > item.size) {
+                                code = "bad_size"
+                                return@use
+                            }
+                            out.write(buffer, 0, n)
+                            digest.update(buffer, 0, n)
+                            progress.add(n)
+                        }
+                        code = when {
+                            progress.total() != item.size -> "bad_size"
+                            sha256Hex(digest) != expected -> "bad_hash"
+                            else -> null
+                        }
+                    }
+                }
+                if (code == null) {
+                    location = target.commit()
+                    pending = null
+                }
+            }
+        } catch (e: IOException) {
+            code = "io_error"
+        } finally {
+            withContext(NonCancellable) {
+                pending?.discard()
+                lock.withLock {
+                    jobs.remove(item.id)
+                    val current = _transfers.value.find { it.id == item.id }
+                    if (current != null && !current.state.finished) {
+                        val result = JSONObject().put("transfer_id", item.id).put("ok", code == null)
+                        code?.let { result.put("code", if (it in Protocol.RESULT_CODES) it else "io_error") }
+                        send(Protocol.build("transfer.result", result))
+                        finish(item.id, if (code == null) TransferState.DONE else TransferState.FAILED, code, location)
+                    }
+                }
+            }
+        }
+    }
+
+    // Unpairing from the phone
+
+    suspend fun unpair() = withContext(Dispatchers.IO) {
+        val request = auth(Request.Builder().url(url("/v1/device")).delete()).build()
+        try {
+            http.newCall(request).execute().use { response ->
+                if (response.code != 204 && response.code != 401) {
+                    throw DuplexException("O computador recusou o despareamento (${response.code})")
+                }
+            }
+        } catch (e: IOException) {
+            throw DuplexException(e.describe())
+        }
+        stop()
+        _link.value = Link.Revoked
+    }
+}

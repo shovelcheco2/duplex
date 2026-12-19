@@ -8,21 +8,34 @@ fi
 
 work=$(mktemp -d)
 cli() { XDG_DATA_HOME="$work/data" PYTHONPATH="$root/desktop" "$root/.venv/bin/python" -u -m duplex_service "$@"; }
-trap 'kill "$server" "$pairing" 2>/dev/null || true; exec 3>&-; rm -rf "$work"' EXIT
+trap 'kill "$server" "$pairing" "${approver:-}" 2>/dev/null || true; exec 3>&-; rm -rf "$work"' EXIT
+wait_for() {
+    for _ in $(seq 100); do
+        if eval "$1"; then return 0; fi
+        sleep 0.1
+    done
+    echo "tempo esgotado: $1" >&2
+    cat "$work"/*.log >&2
+    exit 1
+}
 
 cli serve --host 127.0.0.1 --port 0 --name Interop >"$work/serve.log" 2>&1 &
 server=$!
-until cli status >/dev/null 2>&1; do sleep 0.1; done
+wait_for "cli status >/dev/null 2>&1"
+mkdir "$work/downloads"
+gdbus call --session -d io.github.shovelcheco2.Duplex.Service -o /io/github/shovelcheco2/Duplex/Service \
+    -m io.github.shovelcheco2.Duplex1.SetDownloadDir "$work/downloads" >/dev/null
 
 mkfifo "$work/answers"
 cli pair <"$work/answers" >"$work/pair.log" 2>&1 &
 pairing=$!
 exec 3>"$work/answers"
-until uri=$(grep -ao 'duplex://pair[^ ]*' "$work/pair.log"); do sleep 0.1; done
+wait_for "uri=\$(grep -ao 'duplex://pair[^ ]*' \"\$work/pair.log\")"
 
 # Approve the single pairing request the test makes once it has the right pin.
-( until grep -q 'Aceitar o dispositivo' "$work/pair.log"; do sleep 0.1; done; echo s >&3 ) &
+( wait_for "grep -q 'Aceitar o dispositivo' \"\$work/pair.log\"" && echo s >&3 ) &
+approver=$!
 
 cd "$root/android"
-DUPLEX_PAIR_URI="$uri" ./gradlew --quiet :app:testDebugUnitTest --tests '*InteropTest' --rerun
+DUPLEX_PAIR_URI="$uri" DUPLEX_ROOT="$root" DUPLEX_DATA="$work/data" DUPLEX_DOWNLOADS="$work/downloads" ./gradlew --quiet :app:testDebugUnitTest --tests '*InteropTest' --rerun
 cat "$work/serve.log"
