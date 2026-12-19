@@ -177,8 +177,7 @@ class Connection(private val app: Application) {
     }
 
     private fun reconnectIfDown() {
-        val link = phone.value?.link?.value ?: return
-        if (link != Link.Online && link != Link.Revoked) retry()
+        phone.value?.nudge()
     }
 
     fun setKeepConnected(enabled: Boolean) {

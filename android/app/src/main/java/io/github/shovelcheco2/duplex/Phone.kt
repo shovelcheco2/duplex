@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -154,6 +155,7 @@ class Phone(
     private val expectedHashes = HashMap<String, String>()
     private var lastStatus: Pair<Int, Boolean>? = null
     @Volatile private var failures = 0
+    private val wake = Channel<Unit>(Channel.CONFLATED)
     // One consumer keeps messages in arrival order; OkHttp calls back on its own thread.
     private val inbox = Channel<Pair<WebSocket, String>>(Channel.UNLIMITED)
 
@@ -172,6 +174,11 @@ class Phone(
     fun start() {
         if (runner?.isActive == true || _link.value == Link.Revoked) return
         runner = scope.launch(Dispatchers.IO) { connectLoop() }
+    }
+
+    /** Skips the wait before the next attempt; a connection that is open or opening is left alone. */
+    fun nudge() {
+        wake.trySend(Unit)
     }
 
     fun stop() {
@@ -204,7 +211,8 @@ class Phone(
             }
             val wait = RECONNECT_DELAYS[minOf(failures, RECONNECT_DELAYS.lastIndex)]
             failures++
-            delay(wait)
+            wake.tryReceive()
+            withTimeoutOrNull(wait) { wake.receive() }
         }
     }
 
