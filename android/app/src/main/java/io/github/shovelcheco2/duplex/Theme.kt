@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -96,8 +98,11 @@ fun Panel(title: String, modifier: Modifier = Modifier, trailing: String? = null
         modifier.fillMaxWidth().background(Console.panel, Console.panelShape),
     ) {
         androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(title.uppercase(), style = panelTitle, modifier = Modifier.weight(1f))
-            if (trailing != null) Text(trailing, style = panelTitle)
+            Text(title.uppercase(), style = panelTitle, maxLines = 1)
+            Text(
+                trailing.orEmpty(), style = panelTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End, modifier = Modifier.weight(1f).padding(start = 12.dp),
+            )
         }
         Seam()
         content()
