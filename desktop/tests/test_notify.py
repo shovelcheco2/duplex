@@ -125,3 +125,16 @@ def test_reveal_selects_a_single_file():
 def test_reveal_opens_each_folder_of_a_batch_once():
     uris = ["file:///tmp/x/a.jpg", "file:///tmp/x/b.jpg", "file:///tmp/y/c.pdf"]
     assert notify.reveal(uris) == ("ShowFolders", ["file:///tmp/x", "file:///tmp/y"])
+
+
+def test_open_runs_outside_the_service_unit(monkeypatch):
+    started = []
+
+    class FakeSubprocess:
+        def wait_check_async(self, *_):
+            pass
+
+    monkeypatch.setattr(notify.Gio.Subprocess, "new", lambda argv, _flags: started.append(argv) or FakeSubprocess())
+    notify.Notifier.__new__(notify.Notifier)._launch("https://example.com/")
+    assert started == [["systemd-run", "--user", "--collect", "--quiet", "-p", "ExitType=cgroup",
+                        "--", "gio", "open", "--", "https://example.com/"]]

@@ -11,8 +11,6 @@ log = logging.getLogger("duplex")
 
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
-PORTAL = "org.freedesktop.portal.Desktop"
-PORTAL_PATH = "/org/freedesktop/portal/desktop"
 APP_NAME = "Duplex"
 ICON = "io.github.shovelcheco2.Duplex"
 PREVIEW = 120
@@ -195,35 +193,26 @@ class Notifier:
                     "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
                     method, GLib.Variant("(ass)", (uris, "")), None, Gio.DBusCallFlags.NONE, 5000, None, None,
                 )
-            elif target.startswith("file:"):
-                self._portal_open_file(Gio.File.new_for_uri(target).get_path())
             else:
-                self._portal_call("OpenURI", GLib.Variant("(ssa{sv})", ("", target, {})), None)
-        except (GLib.Error, OSError) as e:
-            log.warning("não consegui abrir: %s", e)
+                self._open(target)
+        except GLib.Error as e:
+            log.warning("não consegui abrir: %s", e.message)
 
-    # The portal starts the handler outside this unit: a child of the service would inherit its
-    # sandbox (NoNewPrivileges, read-only /), and browsers that need their setuid helper abort.
-    def _portal_open_file(self, path: str) -> None:
-        fd = os.open(path, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
-        fds = Gio.UnixFDList.new()
-        try:
-            index = fds.append(fd)
-        finally:
-            os.close(fd)
-        self._portal_call("OpenFile", GLib.Variant("(sha{sv})", ("", index, {})), fds)
-
-    def _portal_call(self, method: str, params: GLib.Variant, fds: Gio.UnixFDList | None) -> None:
-        def done(conn, result):
-            try:
-                conn.call_with_unix_fd_list_finish(result)
-            except GLib.Error as e:
-                log.warning("não consegui abrir: %s", e.message)
-
-        self.connection.call_with_unix_fd_list(
-            PORTAL, PORTAL_PATH, "org.freedesktop.portal.OpenURI", method, params, None,
-            Gio.DBusCallFlags.NONE, 5000, fds, None, done,
+    # Started by the user manager, not as a child: a child would inherit this unit's sandbox
+    # (NoNewPrivileges, read-only /), and browsers that need their setuid helper abort.
+    def _open(self, uri: str) -> None:
+        # ExitType=cgroup keeps the unit, and the app it started, alive after gio exits.
+        launcher = Gio.Subprocess.new(
+            ["systemd-run", "--user", "--collect", "--quiet", "-p", "ExitType=cgroup", "--", "gio", "open", "--", uri],
+            Gio.SubprocessFlags.NONE,
         )
+        launcher.wait_check_async(None, self._opened)
+
+    def _opened(self, launcher: Gio.Subprocess, result: Gio.AsyncResult) -> None:
+        try:
+            launcher.wait_check_finish(result)
+        except GLib.Error as e:
+            log.warning("não consegui abrir: %s", e.message)
 
     def _activate_app(self) -> None:
         app = Gio.DesktopAppInfo.new(ICON + ".desktop")
