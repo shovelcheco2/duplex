@@ -77,12 +77,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -135,6 +137,7 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var confirmUnpair by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var background by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -155,6 +158,10 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
                             Icon(painterResource(R.drawable.ic_more), contentDescription = "Mais opções", tint = Console.muted)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Console.raised) {
+                            DropdownMenuItem(text = { Text("Funcionar em segundo plano") }, onClick = {
+                                menu = false
+                                background = true
+                            })
                             DropdownMenuItem(text = { Text("Limpar histórico") }, onClick = {
                                 menu = false
                                 confirmClear = true
@@ -173,7 +180,10 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
         when {
             !loaded -> Unit
             credential == null -> PairingScreen(state, model, onScan, contentPadding)
-            else -> ConnectedScreen(credential!!, model, contentPadding, onUnpair = { confirmUnpair = true })
+            else -> ConnectedScreen(
+                credential!!, model, contentPadding,
+                onUnpair = { confirmUnpair = true }, onBackground = { background = true },
+            )
         }
     }
 
@@ -193,6 +203,8 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
             dismissButton = { TextButton(onClick = model::cancelPairing) { Text("Cancelar") } },
         )
     }
+
+    if (background) BackgroundDialog(onDismiss = { background = false })
 
     if (confirmClear) {
         ConfirmDelete(
@@ -287,7 +299,9 @@ private sealed interface Entry {
 }
 
 @Composable
-private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: PaddingValues, onUnpair: () -> Unit) {
+private fun ConnectedScreen(
+    cred: Credential, model: MainViewModel, padding: PaddingValues, onUnpair: () -> Unit, onBackground: () -> Unit,
+) {
     val link by model.connection.link.collectAsStateWithLifecycle()
     val transfers by model.connection.transfers.collectAsStateWithLifecycle()
     val activity by model.connection.activity.collectAsStateWithLifecycle()
@@ -305,14 +319,21 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     var compose by rememberSaveable { mutableStateOf<String?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val backgroundTip by model.connection.backgroundTip.collectAsStateWithLifecycle()
+    var unrestricted by remember { mutableStateOf(BackgroundAccess.unrestricted(context)) }
+    LifecycleResumeEffect(Unit) {
+        unrestricted = BackgroundAccess.unrestricted(context)
+        onPauseOrDispose {}
+    }
     var tile by remember { mutableStateOf(ConnectionTile.isEnabled(context)) }
+    val appName = stringResource(R.string.app_name)
     val setTile = { enabled: Boolean ->
         ConnectionTile.setEnabled(context, enabled)
         tile = enabled
         if (enabled) {
             context.getSystemService(StatusBarManager::class.java).requestAddTileService(
                 ConnectionTile.component(context),
-                context.getString(R.string.app_name),
+                appName,
                 Icon.createWithResource(context, R.drawable.ic_stat_duplex),
                 context.mainExecutor,
             ) { result ->
@@ -336,6 +357,9 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     }
 
     LazyColumn(contentPadding = padding) {
+        if (backgroundTip && !unrestricted) {
+            item { BackgroundTip(onAdjust = onBackground, onDismiss = model.connection::dismissBackgroundTip) }
+        }
         item { ConnectionPanel(cred, link, onRetry = model.connection::retry) }
         item {
             Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -670,6 +694,65 @@ private fun NoteRow(item: Activity, onDelete: () -> Unit) {
         },
         onDelete = onDelete,
     )
+}
+
+@Composable
+private fun BackgroundTip(onAdjust: () -> Unit, onDismiss: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 12.dp).background(Console.panel, Console.panelShape)
+            .padding(start = 14.dp, end = 4.dp, top = 12.dp),
+    ) {
+        Text("O sistema pode fechar o Duplex para poupar bateria, e aí ele desconecta.", modifier = Modifier.padding(end = 10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("Não mostrar mais", color = Console.muted) }
+            TextButton(onClick = onAdjust) { Text("Ajustar") }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var unrestricted by remember { mutableStateOf(BackgroundAccess.unrestricted(context)) }
+    LifecycleResumeEffect(Unit) {
+        unrestricted = BackgroundAccess.unrestricted(context)
+        onPauseOrDispose {}
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Console.raised,
+        title = { Text("Funcionar em segundo plano") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Para o Duplex ficar conectado com o app fechado e o bloco reconectar sempre:", color = Console.muted)
+                BackgroundStep(
+                    "Bateria sem restrições",
+                    if (unrestricted) "Feito" else "O sistema pode fechar o app para poupar bateria.",
+                    done = unrestricted,
+                ) { BackgroundAccess.openBattery(context) }
+                if (BackgroundAccess.isXiaomi) {
+                    BackgroundStep("Início automático", "Ligue o Duplex na lista. O app não consegue conferir este.") {
+                        BackgroundAccess.openAutostart(context)
+                    }
+                }
+                BackgroundStep("Outros ajustes do app", "Notificações, bateria e permissões do Duplex.") {
+                    BackgroundAccess.openAppDetails(context)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+    )
+}
+
+@Composable
+private fun BackgroundStep(title: String, detail: String, done: Boolean = false, onOpen: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(detail, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = if (done) Console.ok else Console.muted)
+        }
+        if (!done) TextButton(onClick = onOpen) { Text("Abrir") }
+    }
 }
 
 @Composable

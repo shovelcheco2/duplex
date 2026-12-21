@@ -202,6 +202,14 @@ class Connection(private val app: Application) {
         _autoAccept.value = enabled
     }
 
+    private val _backgroundTip = MutableStateFlow(!prefs.getBoolean(BACKGROUND_TIP_DISMISSED, false))
+    val backgroundTip: StateFlow<Boolean> = _backgroundTip.asStateFlow()
+
+    fun dismissBackgroundTip() {
+        prefs.edit().putBoolean(BACKGROUND_TIP_DISMISSED, true).apply()
+        _backgroundTip.value = false
+    }
+
     fun setOpenOnComputer(enabled: Boolean) {
         prefs.edit().putBoolean(OPEN_ON_COMPUTER, enabled).apply()
         _openOnComputer.value = enabled
@@ -313,6 +321,7 @@ class Connection(private val app: Application) {
         private const val KEEP_CONNECTED = "keep_connected"
         private const val AUTO_ACCEPT = "auto_accept"
         private const val OPEN_ON_COMPUTER = "open_on_computer"
+        private const val BACKGROUND_TIP_DISMISSED = "background_tip_dismissed"
         private const val ONLINE_TIMEOUT_MS = 8_000L
     }
 }

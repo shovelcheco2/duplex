@@ -87,7 +87,7 @@ Desligado por padrão. Ligue em **Ajustes → Abrir no computador o que eu envia
 
 ### Bloco de conexão
 
-Também desligado por padrão. Em **Ajustes → Bloco nas configurações rápidas**, o Android pergunta se pode adicionar o bloco **Duplex** ao painel. Ele fica aceso com o celular conectado e apagado sem conexão; tocar nele reconecta, inclusive depois que a economia de bateria fechou o app. Desligar a opção tira o bloco do painel. Se o sistema fechar o Duplex com frequência, marque o app como **Sem restrições** nas configurações de bateria.
+Também desligado por padrão. Em **Ajustes → Bloco nas configurações rápidas**, o Android pergunta se pode adicionar o bloco **Duplex** ao painel. Ele fica aceso com o celular conectado e apagado sem conexão; tocar nele reconecta, inclusive depois que a economia de bateria fechou o app. Desligar a opção tira o bloco do painel. Se o sistema fechar o Duplex com frequência, abra **⋮ → Funcionar em segundo plano**: ali estão os atalhos para tirar a restrição de bateria e, em celulares Xiaomi, ligar o início automático. Na primeira vez, o app mostra um aviso no topo com o mesmo atalho, que some quando a bateria fica sem restrições ou ao tocar em **Não mostrar mais**.
 
 ### Janela e app
 
