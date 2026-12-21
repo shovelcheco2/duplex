@@ -143,12 +143,10 @@ class Transfers:
             self._sources.pop(item.id, None)
             del self._items[item.id]
 
-    def clear_finished(self) -> None:
-        for item in list(self._items.values()):
-            if item.finished:
-                del self._items[item.id]
-        self.store.clear_finished_transfers()
-        self._emit("transfer-changed", None)
+    def forget(self, ids: list[str]) -> None:
+        """Drops already deleted rows from memory."""
+        for transfer_id in ids:
+            self._items.pop(transfer_id, None)
 
     def _abort(self, transfer_id: str) -> None:
         task = self._tasks.pop(transfer_id, None)

@@ -153,6 +153,7 @@ class Connection(private val app: Application) {
             openOnArrival = { _openOnComputer.value },
             locate = discovery::find,
             onMoved = { address -> scope.launch { moveTo(cred, address) } },
+            history = HistoryFile(app.filesDir, cred.deviceId),
         )
         Shortcuts.publish(app, cred.serverName)
         refresh()
@@ -230,6 +231,7 @@ class Connection(private val app: Application) {
         phone.value = null
         battery.stop()
         store.clear()
+        HistoryFile.deleteAll(app.filesDir)
         _credential.value = null
         Shortcuts.remove(app)
         notifications.cancelAll()
@@ -237,7 +239,11 @@ class Connection(private val app: Application) {
         message?.let(_messages::tryEmit)
     }
 
-    fun clearHistory() {
+    suspend fun deleteHistory(ids: Collection<String>) {
+        phone.value?.deleteHistory(ids)
+    }
+
+    suspend fun clearHistory() {
         phone.value?.clearHistory()
     }
 

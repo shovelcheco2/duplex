@@ -161,6 +161,24 @@ class InteropTest {
             phone.sendClipboard("copiado no celular")
             until("área de transferência sem histórico") { phone.activity.value.none { it.content == "copiado no celular" } }
 
+            phone.deleteHistory(listOf(sent.id))
+            until("exclusão do celular chega ao computador") { sent.id !in cli("history") }
+            val fromComputer = phone.activity.value.first { it.content == "olá do computador" }
+            assertTrue(fromComputer.id in cli("history"))
+            cli("forget", fromComputer.id)
+            until("exclusão do computador chega ao celular") { phone.activity.value.none { it.id == fromComputer.id } }
+
+            phone.stop()
+            until("celular desconectado de novo") { phone.link.value == Link.Offline }
+            val offline = phone.transfers.value.first { it.name == waiting.name }
+            phone.deleteHistory(listOf(offline.id))
+            cli("forget")
+            phone.start()
+            until("limpeza do computador chega ao celular reconectado") {
+                phone.activity.value.isEmpty() && phone.transfers.value.none { it.state.finished }
+            }
+            until("exclusão feita fora da rede chega ao computador") { offline.id !in cli("transfers") }
+
             phone.unpair()
             assertEquals(Link.Revoked, phone.link.value)
             assertTrue(cli("status").contains("Nenhum dispositivo pareado."))

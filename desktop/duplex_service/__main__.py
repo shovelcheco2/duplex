@@ -175,6 +175,20 @@ def _transfers(_args) -> None:
         print(f"{t['id']}  {arrow} {t['name']}  {t['transferred']}/{t['size']}  {t['state']}")
 
 
+def _history(_args) -> None:
+    (items,) = _call(_bus(), "ListActivity")
+    for a in items:
+        arrow = "→" if a["direction"] == "out" else "←"
+        print(f"{a['id']}  {arrow} {a['kind']}  {a['content'][:60]}")
+
+
+def _forget(args) -> None:
+    if args.ids:
+        _call(_bus(), "DeleteHistory", "as", args.ids)
+    else:
+        _call(_bus(), "ClearHistory")
+
+
 def _transfer_action(method: str):
     return lambda args: _call(_bus(), method, "s", args.transfer_id)
 
@@ -231,6 +245,11 @@ def main() -> None:
     p = sub.add_parser("send", help="envia arquivos ao celular pareado")
     p.add_argument("paths", nargs="+")
     p.set_defaults(run=_send)
+
+    sub.add_parser("history", help="lista textos e links do histórico").set_defaults(run=_history)
+    p = sub.add_parser("forget", help="exclui itens do histórico aqui e no celular (sem ids: limpa tudo)")
+    p.add_argument("ids", nargs="*")
+    p.set_defaults(run=_forget)
 
     p = sub.add_parser("clip", help="põe um texto na área de transferência dos celulares conectados")
     p.add_argument("text", nargs="?", help="texto (padrão: lê da entrada)")

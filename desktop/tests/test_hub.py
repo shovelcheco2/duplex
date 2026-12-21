@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 
 import aiohttp
 import pytest
@@ -240,5 +241,75 @@ def test_link_opens_only_when_asked_and_only_once(tmp_path):
                     await ws.send_str(raw)
                     assert (await receive(ws)).type == "ack"
             assert events.of("open-link") == ["https://exemplo.com/a"]
+
+    run(scenario())
+
+
+HELLO = protocol.build("hello", {"name": "Pixel", "capabilities": ["history"]})
+
+
+async def text_from(ws, text):
+    raw = protocol.build("text.offer", {"text": text})
+    await ws.send_str(raw)
+    assert (await receive(ws)).type == "ack"
+    return protocol.parse(raw).id
+
+
+def test_history_delete_from_phone_only_touches_that_phone(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            pixel = await paired(server, port, "Pixel")
+            other = await paired(server, port, "Outro")
+            async with connected(port, other) as ws:
+                kept = await text_from(ws, "do outro")
+            async with connected(port, pixel) as ws:
+                mine = await text_from(ws, "meu")
+                request = protocol.build("history.delete", {"ids": [mine, kept, str(uuid.uuid4())]})
+                await ws.send_str(request)
+                ack = await receive(ws)
+                assert ack.type == "ack" and ack.payload["re"] == protocol.parse(request).id
+            assert [a.id for a in server.hub.store.activity()] == [kept]
+
+    run(scenario())
+
+
+def test_history_delete_reaches_offline_phone_after_restart(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            async with connected(port, cred) as ws:
+                first = await text_from(ws, "um")
+                second = await text_from(ws, "dois")
+            await server.hub.clear_history()
+            assert server.hub.store.activity() == []
+        async with running(tmp_path) as (server, port):
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                assert (await receive(ws)).type == "hello"
+                with pytest.raises(asyncio.TimeoutError):
+                    await receive(ws, timeout=0.2)
+            async with connected(port, cred) as ws:
+                await ws.send_str(HELLO)
+                assert (await receive(ws)).type == "hello"
+                request = await receive(ws)
+                assert request.type == "history.delete" and sorted(request.payload["ids"]) == sorted([first, second])
+                await ws.send_str(protocol.build("ack", {"re": request.id}))
+                await settle()
+            assert server.hub.store.pending_history_deletes(cred.device_id) == []
+
+    run(scenario())
+
+
+def test_deleting_unsent_offer_stops_it(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            item = await server.hub.send_text(cred.device_id, "não chegou")
+            await server.hub.delete_history([item.id])
+            async with connected(port, cred) as ws:
+                await ws.send_str(HELLO)
+                assert (await receive(ws)).type == "hello"
+                request = await receive(ws)
+                assert request.type == "history.delete" and request.payload["ids"] == [item.id]
 
     run(scenario())

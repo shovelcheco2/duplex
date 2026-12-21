@@ -84,8 +84,12 @@ _MIGRATIONS = (
     "state TEXT NOT NULL, at TEXT NOT NULL, transferred INTEGER NOT NULL, path TEXT, code TEXT);"
     "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
     "ALTER TABLE transfers ADD COLUMN open INTEGER NOT NULL DEFAULT 0",
+    "CREATE TABLE history_outbox ("
+    "device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, item_id TEXT NOT NULL,"
+    "PRIMARY KEY (device_id, item_id))",
 )
 
+_FINAL = ", ".join(f"'{state}'" for state in sorted(FINAL_STATES))
 _DEVICE_COLUMNS = "id, name, paired_at, last_seen, battery, charging, status_at"
 _ACTIVITY_COLUMNS = "id, device_id, direction, kind, content, at, delivered"
 _TRANSFER_COLUMNS = "id, device_id, direction, name, size, sha256, mime, state, at, transferred, path, code, open"
@@ -187,9 +191,45 @@ class DeviceStore:
         rows = self._db.execute(f"SELECT {_ACTIVITY_COLUMNS} FROM activity ORDER BY at DESC, rowid DESC LIMIT ?", (limit,))
         return [_activity(row) for row in rows]
 
-    def clear_activity(self) -> None:
+    def history_ids(self) -> list[str]:
+        rows = self._db.execute(
+            "SELECT id FROM activity UNION ALL SELECT id FROM transfers WHERE state IN ({})".format(_FINAL)
+        )
+        return [row[0] for row in rows]
+
+    def delete_history(self, ids: list[str], device_id: str | None = None) -> dict[str, list[str]]:
+        """Deletes finished items; returns what was deleted, by the device it belongs to."""
+        deleted: dict[str, list[str]] = {}
+        only = "" if device_id is None else " AND device_id = ?"
+        extra = () if device_id is None else (device_id,)
         with self._db:
-            self._db.execute("DELETE FROM activity")
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                marks = ", ".join("?" * len(chunk))
+                for table, final in (("activity", ""), ("transfers", f" AND state IN ({_FINAL})")):
+                    where = f"id IN ({marks}){final}{only}"
+                    rows = self._db.execute(f"SELECT device_id, id FROM {table} WHERE {where}", (*chunk, *extra))
+                    for owner, item_id in rows.fetchall():
+                        deleted.setdefault(owner, []).append(item_id)
+                    self._db.execute(f"DELETE FROM {table} WHERE {where}", (*chunk, *extra))
+        return deleted
+
+    def queue_history_delete(self, device_id: str, ids: list[str]) -> None:
+        with self._db:
+            self._db.executemany(
+                "INSERT OR IGNORE INTO history_outbox (device_id, item_id) VALUES (?, ?)",
+                [(device_id, i) for i in ids],
+            )
+
+    def pending_history_deletes(self, device_id: str) -> list[str]:
+        rows = self._db.execute("SELECT item_id FROM history_outbox WHERE device_id = ? ORDER BY rowid", (device_id,))
+        return [row[0] for row in rows]
+
+    def drop_history_deletes(self, device_id: str, ids: list[str]) -> None:
+        with self._db:
+            self._db.executemany(
+                "DELETE FROM history_outbox WHERE device_id = ? AND item_id = ?", [(device_id, i) for i in ids]
+            )
 
     def save_transfer(self, item: Transfer) -> None:
         values = tuple(getattr(item, c.strip()) for c in _TRANSFER_COLUMNS.split(","))
@@ -202,12 +242,6 @@ class DeviceStore:
     def transfers(self, limit: int = 200) -> list[Transfer]:
         rows = self._db.execute(f"SELECT {_TRANSFER_COLUMNS} FROM transfers ORDER BY at DESC LIMIT ?", (limit,))
         return [_transfer(row) for row in rows]
-
-    def clear_finished_transfers(self) -> None:
-        with self._db:
-            self._db.execute(
-                "DELETE FROM transfers WHERE state IN ('done', 'rejected', 'cancelled', 'failed', 'expired')"
-            )
 
     def setting(self, key: str, default: str | None = None) -> str | None:
         row = self._db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()

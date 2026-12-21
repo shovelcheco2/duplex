@@ -7,10 +7,11 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open")
+CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
+MAX_HISTORY_IDS = 1000
 REJECT_REASONS = frozenset({"declined", "too_large", "no_space", "expired", "busy"})
 RESULT_CODES = frozenset({"bad_hash", "bad_size", "io_error", "cancelled"})
 
@@ -123,6 +124,17 @@ def _check_offer(payload: dict) -> bool:
     )
 
 
+def _check_history_delete(payload: dict) -> bool:
+    ids = payload.get("ids")
+    return (
+        payload.keys() == {"ids"}
+        and isinstance(ids, list)
+        and 0 < len(ids) <= MAX_HISTORY_IDS
+        and all(is_uuid(i) for i in ids)
+        and len(set(ids)) == len(ids)
+    )
+
+
 def _check_transfer_ref(payload: dict) -> bool:
     return payload.keys() == {"transfer_id"} and is_uuid(payload["transfer_id"])
 
@@ -181,6 +193,7 @@ _PAYLOAD_CHECKS = {
     "link.offer": _check_link,
     "clipboard.set": _check_text,
     "transfer.offer": _check_offer,
+    "history.delete": _check_history_delete,
     "transfer.accept": _check_transfer_ref,
     "transfer.reject": _check_reject,
     "transfer.cancel": _check_transfer_ref,

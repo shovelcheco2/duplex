@@ -409,6 +409,20 @@ class Window(Adw.ApplicationWindow):
         button.connect("clicked", lambda _b: handler())
         return button
 
+    def _delete_button(self, item_id: str, what: str) -> Gtk.Button:
+        return self._ghost("user-trash-symbolic", "Excluir do histórico", lambda: self._confirm_delete(item_id, what))
+
+    def _confirm_delete(self, item_id: str, what: str) -> None:
+        dialog = Adw.AlertDialog(
+            heading="Excluir do histórico?",
+            body=f"Remove {what} do histórico aqui e no celular. Arquivos recebidos continuam na pasta.",
+        )
+        dialog.add_response("cancel", "Cancelar")
+        dialog.add_response("delete", "Excluir")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.connect("response", lambda _d, r: r == "delete" and self._call("DeleteHistory", "as", [item_id]))
+        dialog.present(self)
+
     def _kind_icon(self, icon: str) -> Gtk.Widget:
         box = Gtk.CenterBox(css_classes=["kind-icon"], valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
         box.set_center_widget(Gtk.Image(icon_name=icon))
@@ -447,6 +461,7 @@ class Window(Adw.ApplicationWindow):
         actions = [self._ghost("edit-copy-symbolic", "Copiar", lambda c=content: self._copy(c))]
         if is_link:
             actions.append(self._ghost("adw-external-link-symbolic", "Abrir no navegador", lambda c=content: self._open_link(c)))
+        actions.append(self._delete_button(item["id"], "este link" if is_link else "este texto"))
         detail_line = f"{detail} · {status}" if is_link else status
         return self._log_row(item["at"], incoming, self._kind_icon("duplex-link-symbolic" if is_link else "text-x-generic-symbolic"),
                              title, detail_line, tone, "", actions)
@@ -491,6 +506,8 @@ class Window(Adw.ApplicationWindow):
         elif incoming and state == "done" and path:
             actions.append(self._ghost("adw-external-link-symbolic", "Abrir", lambda: self._open_file(path)))
             actions.append(self._ghost("folder-open-symbolic", "Mostrar na pasta", lambda: self._show_in_folder(path)))
+        if state not in ("offered", "accepted", "transferring"):
+            actions.append(self._delete_button(item["id"], "este arquivo"))
         return self._log_row(item["at"], incoming, lead, item["name"], detail, tone, human_size(item["size"]), actions, extra)
 
     def _open_file(self, path: str) -> None:
@@ -591,7 +608,7 @@ class Window(Adw.ApplicationWindow):
     def _clear_history(self) -> None:
         dialog = Adw.AlertDialog(
             heading="Limpar histórico?",
-            body="Apaga a lista de textos, links e transferências concluídas. Os arquivos recebidos continuam na pasta.",
+            body="Apaga textos, links e transferências concluídas daqui e do celular. Os arquivos recebidos continuam na pasta.",
         )
         dialog.add_response("cancel", "Cancelar")
         dialog.add_response("clear", "Limpar")

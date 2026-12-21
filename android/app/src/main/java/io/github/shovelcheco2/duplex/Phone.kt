@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -29,6 +31,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.BufferedSink
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
@@ -122,11 +125,13 @@ class Phone(
     private val openOnArrival: () -> Boolean = { false },
     private val locate: suspend (ByteArray, Address) -> Address? = { _, _ -> null },
     private val onMoved: (Address) -> Unit = {},
+    private val history: HistoryFile? = null,
 ) {
     // Starts at the paired address; discovery may move it when the computer's IP changes.
     @Volatile private var address = Address(credential.host, credential.port)
     @Volatile private var moved = false
     @Volatile private var serverOpens = false
+    @Volatile private var serverHistory = false
 
     private val http = base.newBuilder()
         .pinnedTo(credential.fingerprint)
@@ -152,6 +157,11 @@ class Phone(
     private var runner: Job? = null
     private val seen = LinkedHashSet<String>()
     private val outbox = LinkedHashMap<String, String>()
+    private val pendingDeletes = LinkedHashSet<String>()
+    // history.delete id -> item ids; they leave pendingDeletes when the computer acknowledges.
+    private val sentDeletes = HashMap<String, List<String>>()
+    // Bumped when the outbox or pendingDeletes change, which are not flows themselves.
+    private val queues = MutableStateFlow(0)
     private val lock = Mutex()
     private val sources = HashMap<String, Source>()
     private val jobs = HashMap<String, Job>()
@@ -163,9 +173,28 @@ class Phone(
     private val inbox = Channel<Pair<WebSocket, String>>(Channel.UNLIMITED)
 
     init {
+        history?.load()?.let { saved ->
+            _activity.value = saved.activity
+            _transfers.value = saved.transfers
+            outbox.putAll(saved.outbox)
+            pendingDeletes.addAll(saved.pendingDeletes)
+        }
         scope.launch(Dispatchers.IO) {
             for ((ws, raw) in inbox) lock.withLock { handle(ws, raw) }
         }
+        if (history != null) {
+            scope.launch(Dispatchers.IO) {
+                combine(_activity, _transfers, queues) { _, _, _ -> }.conflate().collect {
+                    history.save(snapshot())
+                }
+            }
+        }
+    }
+
+    private suspend fun snapshot(): SavedHistory = lock.withLock {
+        val activity = _activity.value
+        val texts = activity.mapTo(HashSet()) { it.id }
+        SavedHistory(activity, _transfers.value, outbox.filterKeys { it in texts }, pendingDeletes.toList())
     }
 
     private fun auth(builder: Request.Builder) =
@@ -263,6 +292,7 @@ class Phone(
                 failures = 0
                 val caps = msg.payload.getJSONArray("capabilities")
                 serverOpens = (0 until caps.length()).any { caps.get(it) == "open" }
+                serverHistory = (0 until caps.length()).any { caps.get(it) == "history" }
                 if (moved) {
                     moved = false
                     onMoved(address)
@@ -270,6 +300,7 @@ class Phone(
                 _link.value = Link.Online
                 lastStatus?.let { ws.send(statusMessage(it)) }
                 outbox.values.forEach { ws.send(it) }
+                sendDeletes(ws)
                 // An offer that arrived just as the link dropped was acked but never accepted.
                 if (autoAccept()) {
                     _transfers.value.filter { it.incoming && it.state == TransferState.OFFERED }
@@ -278,6 +309,11 @@ class Phone(
             }
             "ping" -> ws.send(Protocol.build("pong", JSONObject().put("re", msg.id)))
             "ack" -> acknowledged(msg.payload.getString("re"))
+            "history.delete" -> {
+                val ids = msg.payload.getJSONArray("ids")
+                remove((0 until ids.length()).map { ids.getString(it) })
+                ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
+            }
             "text.offer", "link.offer" -> {
                 if (remember(msg.id)) {
                     val kind = msg.type.substringBefore('.')
@@ -320,7 +356,12 @@ class Phone(
     }
 
     private fun acknowledged(id: String) {
-        outbox.remove(id)
+        sentDeletes.remove(id)?.let { ids ->
+            pendingDeletes.removeAll(ids.toSet())
+            queues.update { it + 1 }
+            return
+        }
+        if (outbox.remove(id) != null) queues.update { it + 1 }
         _activity.update { list -> list.map { if (it.id == id) it.copy(delivered = true) else it } }
     }
 
@@ -370,6 +411,7 @@ class Phone(
         val item = Activity(msg.id, false, kind, content, clock(), false)
         outbox[msg.id] = raw
         _activity.update { listOf(item) + it }
+        queues.update { it + 1 }
         send(raw)
         item
     }
@@ -384,9 +426,37 @@ class Phone(
         if (_link.value == Link.Online) send(statusMessage(status))
     }
 
-    fun clearHistory() {
-        _activity.value = emptyList()
-        _transfers.update { list -> list.filter { !it.state.finished } }
+    /** Removes finished items here and asks the computer to do the same, now or after the next hello. */
+    suspend fun deleteHistory(ids: Collection<String>) = lock.withLock {
+        val removed = remove(ids)
+        // Deleting an offer the computer has not acknowledged also stops it from being sent.
+        removed.forEach { outbox.remove(it) }
+        pendingDeletes.addAll(removed)
+        queues.update { it + 1 }
+        socket?.takeIf { _link.value == Link.Online }?.let(::sendDeletes)
+    }
+
+    suspend fun clearHistory() =
+        deleteHistory(_activity.value.map { it.id } + _transfers.value.filter { it.state.finished }.map { it.id })
+
+    private fun remove(ids: Collection<String>): List<String> {
+        val wanted = ids.toSet()
+        val gone = _activity.value.filter { it.id in wanted }.map { it.id } +
+            _transfers.value.filter { it.id in wanted && it.state.finished }.map { it.id }
+        val goneSet = gone.toSet()
+        _activity.update { list -> list.filter { it.id !in goneSet } }
+        _transfers.update { list -> list.filter { it.id !in goneSet } }
+        return gone
+    }
+
+    private fun sendDeletes(ws: WebSocket) {
+        if (!serverHistory) return
+        sentDeletes.clear()
+        pendingDeletes.toList().chunked(Protocol.MAX_HISTORY_IDS).forEach { ids ->
+            val raw = Protocol.build("history.delete", JSONObject().put("ids", JSONArray(ids)))
+            sentDeletes[Protocol.parse(raw).id] = ids
+            ws.send(raw)
+        }
     }
 
 

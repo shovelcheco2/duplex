@@ -60,6 +60,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancel(id: String) = act { connection.cancel(id) }
 
+    fun deleteHistory(id: String) = act { connection.deleteHistory(listOf(id)) }
+
+    fun clearHistory() = act { connection.clearHistory() }
+
     fun unpair() = launchBusy {
         connection.unpair()
         show("Pareamento removido nos dois aparelhos.")

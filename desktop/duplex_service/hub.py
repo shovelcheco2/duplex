@@ -60,6 +60,9 @@ class Hub:
         # Only the latest copy matters; a phone that shows up later gets it if it is still fresh.
         self._clipboard: tuple[str, float] | None = None
         self._clipboard_sent: set[str] = set()
+        self._capabilities: dict[str, frozenset[str]] = {}
+        # history.delete id -> (device, item ids); the ids leave the persistent queue on ack.
+        self._history_sent: dict[str, tuple[str, list[str]]] = {}
         self._listeners: list[Listener] = []
         self.transfers = Transfers(store, self._deliver, self.emit, self.target_dir, self.auto_accept)
 
@@ -124,11 +127,34 @@ class Hub:
             self.emit("devices-changed")
         return removed
 
-    def clear_history(self) -> None:
-        self.store.clear_activity()
-        self.transfers.clear_finished()
+    async def delete_history(self, ids: list[str]) -> None:
+        deleted = self.store.delete_history(ids)
+        for device_id, gone in deleted.items():
+            for item_id in gone:
+                # Deleting an offer the phone has not acknowledged yet also stops it from being sent.
+                self._outbox.get(device_id, {}).pop(item_id, None)
+            self.store.queue_history_delete(device_id, gone)
+        self._forget(ids)
+        for device_id in deleted:
+            await self._send_history_deletes(device_id)
+
+    async def clear_history(self) -> None:
+        await self.delete_history(self.store.history_ids())
+
+    def _forget(self, ids: list[str]) -> None:
+        self.transfers.forget(ids)
         self.emit("activity-changed")
         self.emit("transfer-changed")
+
+    async def _send_history_deletes(self, device_id: str) -> None:
+        if "history" not in self._capabilities.get(device_id, ()):
+            return
+        pending = self.store.pending_history_deletes(device_id)
+        for start in range(0, len(pending), protocol.MAX_HISTORY_IDS):
+            ids = pending[start:start + protocol.MAX_HISTORY_IDS]
+            raw = protocol.build("history.delete", {"ids": ids})
+            self._history_sent[protocol.parse(raw).id] = (device_id, ids)
+            await self._deliver(device_id, raw)
 
     async def disconnect(self, device_id: str) -> None:
         ws = self._sessions.get(device_id)
@@ -157,6 +183,7 @@ class Hub:
             log.info("%r desconectado", device.name)
             if self._sessions.get(device.id) is ws:
                 del self._sessions[device.id]
+                self._capabilities.pop(device.id, None)
                 self.store.touch(device.id)
                 self.emit("devices-changed")
 
@@ -169,12 +196,19 @@ class Hub:
             return
         match msg.type:
             case "hello":
+                self._capabilities[device.id] = frozenset(msg.payload["capabilities"])
                 await ws.send_str(
                     protocol.build("hello", {"name": self.name, "capabilities": list(protocol.CAPABILITIES)})
                 )
                 for pending in list(self._outbox.get(device.id, {}).values()):
                     await ws.send_str(pending)
+                await self._send_history_deletes(device.id)
                 await self._deliver_clipboard(device.id)
+            case "history.delete":
+                # Only this phone's own items: one paired phone cannot clear another's history.
+                if self.store.delete_history(msg.payload["ids"], device.id):
+                    self._forget(msg.payload["ids"])
+                await ws.send_str(protocol.build("ack", {"re": msg.id}))
             case "ping":
                 await ws.send_str(protocol.build("pong", {"re": msg.id}))
             case "ack":
@@ -207,6 +241,10 @@ class Hub:
                 await ws.send_str(protocol.build("error", {"code": "unsupported_type", "re": msg.id}))
 
     def _acknowledged(self, device_id: str, message_id: str) -> None:
+        sent = self._history_sent.pop(message_id, None)
+        if sent is not None and sent[0] == device_id:
+            self.store.drop_history_deletes(device_id, sent[1])
+            return
         self._outbox.get(device_id, {}).pop(message_id, None)
         item = self.store.mark_delivered(device_id, message_id)
         if item is not None:

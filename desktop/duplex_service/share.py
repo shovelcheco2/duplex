@@ -10,6 +10,7 @@ from gi.repository import Gio, GLib
 
 from . import protocol
 from .hub import Hub
+from .store import Transfer
 
 log = logging.getLogger("duplex")
 
@@ -112,7 +113,7 @@ class Share:
         return None
 
     def _on_event(self, event: str, data: object) -> None:
-        if event == "transfer-changed" and data.direction == "out":
+        if event == "transfer-changed" and isinstance(data, Transfer) and data.direction == "out":
             self._changed(data.id, _STATES.get(data.state, data.state), data.transferred, data.size)
 
     def _changed(self, transfer_id: str, state: str, sent: int, total: int) -> None:

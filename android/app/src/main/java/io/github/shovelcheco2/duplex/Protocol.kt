@@ -12,7 +12,8 @@ object Protocol {
     const val MAX_TEXT_LENGTH = 16_000
     const val MAX_URL_LENGTH = 2048
     const val MAX_FILE_SIZE = 1L shl 40
-    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard")
+    const val MAX_HISTORY_IDS = 1000
+    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
     val RESULT_CODES = setOf("bad_hash", "bad_size", "io_error", "cancelled")
 
@@ -146,6 +147,11 @@ object Protocol {
         },
         "text.offer" to ::textPayload,
         "clipboard.set" to ::textPayload,
+        "history.delete" to { p ->
+            val ids = p.opt("ids") as? JSONArray
+            p.keySet() == setOf("ids") && ids != null && ids.length() in 1..MAX_HISTORY_IDS &&
+                (0 until ids.length()).map { ids.get(it) }.let { list -> list.all(::isUuid) && list.toSet().size == list.size }
+        },
         "link.offer" to { p -> p.keySet() - "open" == setOf("url") && validUrl(p.get("url")) && openFlag(p) },
         "transfer.offer" to { p ->
             val type = p.opt("mime") as? String

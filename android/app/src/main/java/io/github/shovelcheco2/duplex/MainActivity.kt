@@ -22,6 +22,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -133,6 +134,7 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
     var confirmUnpair by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -155,7 +157,7 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Console.raised) {
                             DropdownMenuItem(text = { Text("Limpar histórico") }, onClick = {
                                 menu = false
-                                model.connection.clearHistory()
+                                confirmClear = true
                             })
                         }
                     }
@@ -189,6 +191,19 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
             },
             confirmButton = { TextButton(onClick = model::confirmPairing, enabled = !state.busy) { Text("Parear") } },
             dismissButton = { TextButton(onClick = model::cancelPairing) { Text("Cancelar") } },
+        )
+    }
+
+    if (confirmClear) {
+        ConfirmDelete(
+            title = "Limpar histórico?",
+            text = "Apaga textos, links e transferências concluídas daqui e do computador. Os arquivos recebidos continuam na pasta.",
+            action = "Limpar",
+            onDismiss = { confirmClear = false },
+            onConfirm = {
+                confirmClear = false
+                model.clearHistory()
+            },
         )
     }
 
@@ -289,6 +304,7 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     }
     var compose by rememberSaveable { mutableStateOf<String?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Pair<String, String>?>(null) }
     var tile by remember { mutableStateOf(ConnectionTile.isEnabled(context)) }
     val setTile = { enabled: Boolean ->
         ConnectionTile.setEnabled(context, enabled)
@@ -394,7 +410,20 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
                 }
             }
         }
-        logItems(entries, model)
+        logItems(entries, model) { id, what -> deleting = id to what }
+    }
+
+    deleting?.let { (id, what) ->
+        ConfirmDelete(
+            title = "Excluir do histórico?",
+            text = "Remove $what do histórico aqui e no computador. Arquivos recebidos continuam na pasta.",
+            action = "Excluir",
+            onDismiss = { deleting = null },
+            onConfirm = {
+                deleting = null
+                model.deleteHistory(id)
+            },
+        )
     }
 
     compose?.let { kind ->
@@ -469,7 +498,7 @@ private fun dayLabel(at: Long): String {
     return "%02d/%02d/%d".format(c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1, c.get(Calendar.YEAR))
 }
 
-private fun LazyListScope.logItems(entries: List<Entry>, model: MainViewModel) {
+private fun LazyListScope.logItems(entries: List<Entry>, model: MainViewModel, onDelete: (String, String) -> Unit) {
     var day: String? = null
     entries.forEachIndexed { index, entry ->
         val label = dayLabel(entry.at)
@@ -485,8 +514,10 @@ private fun LazyListScope.logItems(entries: List<Entry>, model: MainViewModel) {
             ) {
                 if (newDay) Text(label, style = panelTitle, modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 2.dp))
                 when (entry) {
-                    is Entry.File -> FileRow(entry.item, model)
-                    is Entry.Note -> NoteRow(entry.item)
+                    is Entry.File -> FileRow(entry.item, model) { onDelete(entry.item.id, "este arquivo") }
+                    is Entry.Note -> NoteRow(entry.item) {
+                        onDelete(entry.item.id, if (entry.item.kind == "link") "este link" else "este texto")
+                    }
                 }
                 if (index != entries.lastIndex) Seam(Modifier.padding(start = 14.dp))
             }
@@ -498,10 +529,14 @@ private fun LazyListScope.logItems(entries: List<Entry>, model: MainViewModel) {
 private fun LogRow(
     at: Long, incoming: Boolean, lead: @Composable () -> Unit, title: String, detail: String, tone: Color,
     size: String?, actions: @Composable () -> Unit, extra: (@Composable () -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val press = if (onDelete == null) Modifier else Modifier.combinedClickable(
+        onClickLabel = null, onClick = {}, onLongClickLabel = "Excluir do histórico", onLongClick = onDelete,
+    )
     Row(
-        Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth().then(press).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -561,7 +596,7 @@ private fun Action(icon: Int, description: String, tint: Color = Console.muted, 
 }
 
 @Composable
-private fun FileRow(item: TransferItem, model: MainViewModel) {
+private fun FileRow(item: TransferItem, model: MainViewModel, onDelete: () -> Unit) {
     val context = LocalContext.current
     val visual = item.mime.startsWith("image/") || item.mime.startsWith("video/")
     val (detail, tone) = describe(item)
@@ -593,6 +628,7 @@ private fun FileRow(item: TransferItem, model: MainViewModel) {
                 )
             }
         } else null,
+        onDelete = onDelete.takeIf { item.state.finished },
     )
 }
 
@@ -612,7 +648,7 @@ private fun describe(item: TransferItem): Pair<String, Color> = when (item.state
 }
 
 @Composable
-private fun NoteRow(item: Activity) {
+private fun NoteRow(item: Activity, onDelete: () -> Unit) {
     val context = LocalContext.current
     val isLink = item.kind == "link"
     val title = if (isLink) Uri.parse(item.content).host ?: item.content else item.content.replace(Regex("\\s+"), " ")
@@ -632,6 +668,21 @@ private fun NoteRow(item: Activity) {
             if (isLink) Action(R.drawable.ic_open, "Abrir link") { openLink(context, item.content) }
             else Action(R.drawable.ic_copy, "Copiar") { copyToClipboard(context, item.content) }
         },
+        onDelete = onDelete,
+    )
+}
+
+@Composable
+private fun ConfirmDelete(title: String, text: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Console.raised,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, colors = ButtonDefaults.textButtonColors(contentColor = Console.bad)) { Text(action) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 

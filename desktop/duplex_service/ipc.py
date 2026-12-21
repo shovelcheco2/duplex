@@ -45,6 +45,7 @@ XML = f"""
     <method name="RejectTransfer"><arg type="s" name="transfer_id" direction="in"/></method>
     <method name="CancelTransfer"><arg type="s" name="transfer_id" direction="in"/></method>
     <method name="ClearHistory"/>
+    <method name="DeleteHistory"><arg type="as" name="ids" direction="in"/></method>
     <method name="SetDownloadDir"><arg type="s" name="path" direction="in"/></method>
     <method name="SetPaused"><arg type="b" name="paused" direction="in"/></method>
     <method name="SetPicturesDir"><arg type="s" name="path" direction="in"/></method>
@@ -231,7 +232,10 @@ class Ipc:
         await self.hub.transfers.cancel(transfer_id)
 
     async def _m_ClearHistory(self):
-        self.hub.clear_history()
+        await self.hub.clear_history()
+
+    async def _m_DeleteHistory(self, ids):
+        await self.hub.delete_history(list(ids))
 
     async def _m_SetDownloadDir(self, path):
         self.hub.set_download_dir(Path(path))
