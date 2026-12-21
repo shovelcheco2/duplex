@@ -13,6 +13,7 @@ object Protocol {
     const val MAX_URL_LENGTH = 2048
     const val MAX_FILE_SIZE = 1L shl 40
     const val MAX_HISTORY_IDS = 1000
+    val BATTERY_ALERTS = setOf("low", "full")
     val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
     val RESULT_CODES = setOf("bad_hash", "bad_size", "io_error", "cancelled")
@@ -141,7 +142,8 @@ object Protocol {
                 (!p.has("re") || isUuid(p.get("re")))
         },
         "device.status" to { p ->
-            p.keySet() == setOf("battery", "charging") &&
+            p.keySet() - "alert" == setOf("battery", "charging") &&
+                (!p.has("alert") || p.get("alert") in BATTERY_ALERTS) &&
                 isInt(p.get("battery"), 0L..100L) &&
                 p.get("charging") is Boolean
         },

@@ -55,6 +55,26 @@
       "type": "device.status",
       "id": "0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d",
       "payload": {
+        "battery": 100,
+        "charging": true,
+        "alert": "full"
+      }
+    },
+    {
+      "v": 1,
+      "type": "device.status",
+      "id": "0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d",
+      "payload": {
+        "battery": 15,
+        "charging": false,
+        "alert": "low"
+      }
+    },
+    {
+      "v": 1,
+      "type": "device.status",
+      "id": "0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d",
+      "payload": {
         "battery": 0,
         "charging": false
       }
@@ -1473,6 +1493,18 @@
     },
     {
       "raw": "{\"v\":1,\"type\":\"history.delete\",\"id\":\"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\",\"payload\":{}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"device.status\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"battery\": 50, \"charging\": false, \"alert\": \"high\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"device.status\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"battery\": 50, \"charging\": false, \"alert\": null}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"device.status\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"battery\": 50, \"charging\": false, \"alert\": 1}}",
       "error": "bad_payload"
     }
   ]

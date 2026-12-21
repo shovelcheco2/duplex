@@ -308,6 +308,7 @@ private fun ConnectedScreen(
     val keepConnected by model.connection.keepConnected.collectAsStateWithLifecycle()
     val autoAccept by model.connection.autoAccept.collectAsStateWithLifecycle()
     val openOnComputer by model.connection.openOnComputer.collectAsStateWithLifecycle()
+    val batteryAlerts by model.connection.batteryAlerts.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -374,7 +375,7 @@ private fun ConnectedScreen(
             }
         }
         item {
-            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, openOnComputer, tile)) {
+            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, openOnComputer, batteryAlerts, tile)) {
                 if (!settings) {
                     Text(
                         "Mostrar ajustes",
@@ -398,6 +399,12 @@ private fun ConnectedScreen(
                         "Abrir no computador o que eu enviar",
                         "Links e arquivos mandados pelo app ou pelo Compartilhar abrem sozinhos no computador. O que você copia continua só indo para a área de transferência.",
                         openOnComputer, model.connection::setOpenOnComputer,
+                    )
+                    Seam()
+                    SettingSwitch(
+                        "Avisar no computador sobre a bateria",
+                        "O computador avisa quando a bateria do celular fica baixa e quando termina de carregar.",
+                        batteryAlerts, model.connection::setBatteryAlerts,
                     )
                     Seam()
                     SettingSwitch(
@@ -462,10 +469,10 @@ private fun ConnectedScreen(
     }
 }
 
-private fun summary(keepConnected: Boolean, autoAccept: Boolean, openOnComputer: Boolean, tile: Boolean) =
+private fun summary(keepConnected: Boolean, autoAccept: Boolean, openOnComputer: Boolean, batteryAlerts: Boolean, tile: Boolean) =
     listOfNotNull(
         "fixo".takeIf { keepConnected }, "aceite auto".takeIf { autoAccept },
-        "abrir no PC".takeIf { openOnComputer }, "bloco".takeIf { tile },
+        "abrir no PC".takeIf { openOnComputer }, "bateria".takeIf { batteryAlerts }, "bloco".takeIf { tile },
     )
         .joinToString(" · ").ifEmpty { "padrão" }
 

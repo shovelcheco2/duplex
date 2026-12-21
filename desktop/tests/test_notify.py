@@ -138,3 +138,32 @@ def test_open_runs_outside_the_service_unit(monkeypatch):
     notify.Notifier.__new__(notify.Notifier)._launch("https://example.com/")
     assert started == [["systemd-run", "--user", "--collect", "--quiet", "-p", "ExitType=cgroup",
                         "--", "gio", "open", "--", "https://example.com/"]]
+
+
+def test_battery_alert_replaces_and_then_withdraws_its_notification(monkeypatch):
+    from duplex_service.hub import BatteryAlert
+
+    calls = []
+
+    class Connection(FakeConnection):
+        def call(self, _name, _path, _iface, method, params, *_args):
+            calls.append((method, params.unpack()))
+
+    notifier = notify.Notifier(FakeHub(), Connection())
+    shown = []
+
+    def show(summary, body, actions, image=None, replaces=0, on_shown=None):
+        shown.append((summary, body, replaces))
+        on_shown(7)
+
+    monkeypatch.setattr(notifier, "_show", show)
+    notifier._on_event("battery-alert", BatteryAlert("dev", "low", 15))
+    notifier._on_event("battery-alert", BatteryAlert("dev", "full", 100))
+    notifier._on_event("battery-alert", BatteryAlert("dev", None, 99))
+    notifier._on_event("battery-alert", BatteryAlert("dev", None, 98))
+    assert shown == [
+        ("Bateria baixa no Celular", "15%. Conecte o carregador.", 0),
+        ("Celular carregado", "100%. Já pode tirar da tomada.", 7),
+    ]
+    assert calls == [("CloseNotification", (7,))]
+    notifier.close()

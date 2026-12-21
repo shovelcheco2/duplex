@@ -1,10 +1,11 @@
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from gi.repository import Gio, GLib
 
-from .hub import Hub, is_media
+from .hub import BatteryAlert, Hub, is_media
 from .store import Activity, Transfer
 
 log = logging.getLogger("duplex")
@@ -64,6 +65,7 @@ class Notifier:
         self._actions: dict[int, dict[str, str]] = {}
         self._batches: dict[str, list[Transfer]] = {}
         self._timers: dict[str, int] = {}
+        self._battery: dict[str, int] = {}
         self._subscriptions = [
             connection.signal_subscribe(
                 NAME, NAME, signal, PATH, None, Gio.DBusSignalFlags.NONE, handler
@@ -91,6 +93,8 @@ class Notifier:
                 self._show(f"Link de {source}", data.content, {"open": ("Abrir", data.content)})
             else:
                 self._show(f"Texto de {source}", _preview(data.content), {})
+        elif event == "battery-alert" and isinstance(data, BatteryAlert):
+            self._battery_alert(data)
         elif event == "open-link" and isinstance(data, str):
             self._launch(data)
         elif event == "file-received" and isinstance(data, Transfer) and data.path:
@@ -153,13 +157,39 @@ class Notifier:
             image=uri if item.mime.startswith("image/") else None,
         )
 
-    def _show(self, summary: str, body: str, actions: dict[str, tuple[str, str]], image: str | None = None) -> None:
+    def _battery_alert(self, data: BatteryAlert) -> None:
+        name = self._device_name(data.device_id)
+        if data.alert is None:
+            notification_id = self._battery.pop(data.device_id, None)
+            if notification_id is not None:
+                self.connection.call(NAME, PATH, NAME, "CloseNotification", GLib.Variant("(u)", (notification_id,)),
+                                     None, Gio.DBusCallFlags.NONE, 5000, None, None)
+            return
+        if data.alert == "low":
+            summary, body = f"Bateria baixa no {name}", f"{data.battery}%. Conecte o carregador."
+        else:
+            summary, body = f"{name} carregado", f"{data.battery}%. Já pode tirar da tomada."
+
+        def shown(notification_id: int) -> None:
+            self._battery[data.device_id] = notification_id
+
+        self._show(summary, body, {}, replaces=self._battery.get(data.device_id, 0), on_shown=shown)
+
+    def _show(
+        self,
+        summary: str,
+        body: str,
+        actions: dict[str, tuple[str, str]],
+        image: str | None = None,
+        replaces: int = 0,
+        on_shown: Callable[[int], None] | None = None,
+    ) -> None:
         flat = [x for key, (label, _target) in actions.items() for x in (key, label)]
         hints = {"desktop-entry": GLib.Variant("s", ICON)}
         if image:
             hints["image-path"] = GLib.Variant("s", image)
         params = GLib.Variant(
-            "(susssasa{sv}i)", (APP_NAME, 0, ICON, summary, _markup_escape(body), flat, hints, -1)
+            "(susssasa{sv}i)", (APP_NAME, replaces, ICON, summary, _markup_escape(body), flat, hints, -1)
         )
 
         def done(conn, result):
@@ -170,6 +200,8 @@ class Notifier:
                 return
             if actions:
                 self._actions[notification_id] = {key: target for key, (_label, target) in actions.items()}
+            if on_shown is not None:
+                on_shown(notification_id)
 
         self.connection.call(NAME, PATH, NAME, "Notify", params, GLib.VariantType("(u)"),
                              Gio.DBusCallFlags.NONE, 5000, None, done)
@@ -181,7 +213,9 @@ class Notifier:
             self._launch(target)
 
     def _on_closed(self, _conn, _sender, _path, _iface, _signal, params) -> None:
-        self._actions.pop(params.unpack()[0], None)
+        notification_id = params.unpack()[0]
+        self._actions.pop(notification_id, None)
+        self._battery = {device: shown for device, shown in self._battery.items() if shown != notification_id}
 
     def _launch(self, target: str) -> None:
         try:

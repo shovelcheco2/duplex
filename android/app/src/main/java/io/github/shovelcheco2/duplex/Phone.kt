@@ -114,6 +114,8 @@ private suspend fun Call.executeCancellable(): Response {
     return execute()
 }
 
+private data class Status(val battery: Int, val charging: Boolean, val alert: String?)
+
 class Phone(
     private val credential: Credential,
     private val deviceName: String,
@@ -131,6 +133,7 @@ class Phone(
     @Volatile private var address = Address(credential.host, credential.port)
     @Volatile private var moved = false
     @Volatile private var serverOpens = false
+    @Volatile private var serverAlerts = false
     @Volatile private var serverHistory = false
 
     private val http = base.newBuilder()
@@ -166,7 +169,7 @@ class Phone(
     private val sources = HashMap<String, Source>()
     private val jobs = HashMap<String, Job>()
     private val expectedHashes = HashMap<String, String>()
-    private var lastStatus: Pair<Int, Boolean>? = null
+    private var lastStatus: Status? = null
     @Volatile private var failures = 0
     private val wake = Channel<Unit>(Channel.CONFLATED)
     // One consumer keeps messages in arrival order; OkHttp calls back on its own thread.
@@ -293,6 +296,7 @@ class Phone(
                 val caps = msg.payload.getJSONArray("capabilities")
                 serverOpens = (0 until caps.length()).any { caps.get(it) == "open" }
                 serverHistory = (0 until caps.length()).any { caps.get(it) == "history" }
+                serverAlerts = (0 until caps.length()).any { caps.get(it) == "battery_alert" }
                 if (moved) {
                     moved = false
                     onMoved(address)
@@ -416,11 +420,14 @@ class Phone(
         item
     }
 
-    private fun statusMessage(status: Pair<Int, Boolean>) =
-        Protocol.build("device.status", JSONObject().put("battery", status.first).put("charging", status.second))
+    private fun statusMessage(status: Status) = Protocol.build(
+        "device.status",
+        JSONObject().put("battery", status.battery).put("charging", status.charging)
+            .apply { if (status.alert != null && serverAlerts) put("alert", status.alert) },
+    )
 
-    fun updateStatus(battery: Int, charging: Boolean) {
-        val status = battery.coerceIn(0, 100) to charging
+    fun updateStatus(battery: Int, charging: Boolean, alert: String?) {
+        val status = Status(battery.coerceIn(0, 100), charging, alert)
         if (status == lastStatus) return
         lastStatus = status
         if (_link.value == Link.Online) send(statusMessage(status))

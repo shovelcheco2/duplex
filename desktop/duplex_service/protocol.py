@@ -7,13 +7,14 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history")
+CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
 MAX_HISTORY_IDS = 1000
 REJECT_REASONS = frozenset({"declined", "too_large", "no_space", "expired", "busy"})
 RESULT_CODES = frozenset({"bad_hash", "bad_size", "io_error", "cancelled"})
+BATTERY_ALERTS = frozenset({"low", "full"})
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
@@ -85,7 +86,8 @@ def valid_url(value: object) -> bool:
 
 def _check_status(payload: dict) -> bool:
     return (
-        payload.keys() == {"battery", "charging"}
+        payload.keys() - {"alert"} == {"battery", "charging"}
+        and payload.get("alert", "low") in BATTERY_ALERTS
         and _is_int(payload["battery"], 0, 100)
         and type(payload["charging"]) is bool
     )

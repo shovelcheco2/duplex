@@ -107,7 +107,7 @@ class InteropTest {
         val events = java.util.concurrent.CopyOnWriteArrayList<PhoneEvent>()
         scope.launch { phone.events.collect { events.add(it) } }
         try {
-            phone.updateStatus(42, true)
+            phone.updateStatus(42, false, "low")
             phone.start()
             withTimeout(10_000) { phone.link.first { it == Link.Online } }
             until("bateria no desktop") { cli("status").contains("Teste JVM  conectado, bateria 42%") }

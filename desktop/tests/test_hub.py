@@ -7,7 +7,7 @@ from helpers import connected, paired, receive, run, running
 from yarl import URL
 
 from duplex_service import protocol
-from duplex_service.hub import WS_CLOSE_REPLACED, WS_CLOSE_REVOKED
+from duplex_service.hub import WS_CLOSE_REPLACED, WS_CLOSE_REVOKED, BatteryAlert
 from duplex_service.store import DeviceStore
 
 
@@ -43,6 +43,35 @@ def test_presence_and_status(tmp_path):
             await settle()
             assert not server.hub.is_connected(cred.device_id)
             assert len(events.of("devices-changed")) >= 3
+
+    run(scenario())
+
+
+def test_battery_alert_is_announced_only_when_it_changes(tmp_path):
+    def status(battery, charging, alert=None):
+        payload = {"battery": battery, "charging": charging}
+        if alert:
+            payload["alert"] = alert
+        return protocol.build("device.status", payload)
+
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            events = Events(server.hub)
+            for steps in ([status(30, False), status(15, False, "low"), status(14, False, "low")],
+                          [status(14, False, "low"), status(15, True), status(100, True, "full")]):
+                async with connected(port, cred) as ws:
+                    await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
+                    assert (await receive(ws)).type == "hello"
+                    for step in steps:
+                        await ws.send_str(step)
+                    await ws.send_str(protocol.build("ping", {}))
+                    await receive(ws)
+            assert events.of("battery-alert") == [
+                BatteryAlert(cred.device_id, "low", 15),
+                BatteryAlert(cred.device_id, None, 15),
+                BatteryAlert(cred.device_id, "full", 100),
+            ]
 
     run(scenario())
 

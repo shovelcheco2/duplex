@@ -98,8 +98,17 @@ class UriSource private constructor(
     }
 }
 
+data class BatteryReading(val level: Int, val charging: Boolean, val low: Boolean, val full: Boolean)
+
+/** `low` is the system's own low-battery state, so the threshold follows the phone's settings. */
+fun batteryAlert(reading: BatteryReading): String? = when {
+    reading.full -> "full"
+    reading.low && !reading.charging -> "low"
+    else -> null
+}
+
 /** Reports battery changes while registered; the sticky broadcast gives the current value at once. */
-class BatteryWatcher(private val context: Context, private val onChange: (Int, Boolean) -> Unit) {
+class BatteryWatcher(private val context: Context, private val onChange: (BatteryReading) -> Unit) {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = report(intent)
     }
@@ -110,7 +119,9 @@ class BatteryWatcher(private val context: Context, private val onChange: (Int, B
         if (level < 0 || scale <= 0) return
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-        onChange(level * 100 / scale, charging)
+        val percent = level * 100 / scale
+        val full = status == BatteryManager.BATTERY_STATUS_FULL || (charging && percent == 100)
+        onChange(BatteryReading(percent, charging, intent.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false), full))
     }
 
     private var registered = false

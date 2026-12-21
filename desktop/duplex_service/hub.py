@@ -23,6 +23,13 @@ CLIPBOARD_TTL = 600.0
 
 
 @dataclass(frozen=True)
+class BatteryAlert:
+    device_id: str
+    alert: str | None
+    battery: int
+
+
+@dataclass(frozen=True)
 class DeviceView:
     device: Device
     connected: bool
@@ -61,6 +68,8 @@ class Hub:
         self._clipboard: tuple[str, float] | None = None
         self._clipboard_sent: set[str] = set()
         self._capabilities: dict[str, frozenset[str]] = {}
+        # Last battery alert per device, kept across reconnects so the same state is not announced twice.
+        self._battery_alerts: dict[str, str | None] = {}
         # history.delete id -> (device, item ids); the ids leave the persistent queue on ack.
         self._history_sent: dict[str, tuple[str, list[str]]] = {}
         self._listeners: list[Listener] = []
@@ -119,6 +128,7 @@ class Hub:
         self.transfers.forget_device(device_id)
         removed = self.store.remove(device_id)
         self._outbox.pop(device_id, None)
+        self._battery_alerts.pop(device_id, None)
         ws = self._sessions.pop(device_id, None)
         if ws is not None:
             await ws.close(code=WS_CLOSE_REVOKED, message=b"revoked")
@@ -216,6 +226,10 @@ class Hub:
             case "device.status":
                 self.store.set_status(device.id, msg.payload["battery"], msg.payload["charging"])
                 self.emit("devices-changed")
+                alert = msg.payload.get("alert")
+                if self._battery_alerts.get(device.id) != alert:
+                    self._battery_alerts[device.id] = alert
+                    self.emit("battery-alert", BatteryAlert(device.id, alert, msg.payload["battery"]))
             case "text.offer" | "link.offer":
                 kind = msg.type.removesuffix(".offer")
                 content = msg.payload["text" if kind == "text" else "url"]

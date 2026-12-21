@@ -55,7 +55,11 @@ class Connection(private val app: Application) {
     private val store = CredentialStore(app)
     private val sink = MediaStoreSink(app.contentResolver)
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    private val battery = BatteryWatcher(app) { level, charging -> phone.value?.updateStatus(level, charging) }
+    private var lastReading: BatteryReading? = null
+    private val battery = BatteryWatcher(app) { reading ->
+        lastReading = reading
+        reportBattery()
+    }
     private val notifications = Notifications(app)
 
     private val _loaded = MutableStateFlow(false)
@@ -81,6 +85,9 @@ class Connection(private val app: Application) {
 
     private val _openOnComputer = MutableStateFlow(prefs.getBoolean(OPEN_ON_COMPUTER, false))
     val openOnComputer: StateFlow<Boolean> = _openOnComputer.asStateFlow()
+
+    private val _batteryAlerts = MutableStateFlow(prefs.getBoolean(BATTERY_ALERTS, false))
+    val batteryAlerts: StateFlow<Boolean> = _batteryAlerts.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -155,6 +162,7 @@ class Connection(private val app: Application) {
             onMoved = { address -> scope.launch { moveTo(cred, address) } },
             history = HistoryFile(app.filesDir, cred.deviceId),
         )
+        reportBattery()
         Shortcuts.publish(app, cred.serverName)
         refresh()
     }
@@ -208,6 +216,18 @@ class Connection(private val app: Application) {
     fun dismissBackgroundTip() {
         prefs.edit().putBoolean(BACKGROUND_TIP_DISMISSED, true).apply()
         _backgroundTip.value = false
+    }
+
+    fun setBatteryAlerts(enabled: Boolean) {
+        prefs.edit().putBoolean(BATTERY_ALERTS, enabled).apply()
+        _batteryAlerts.value = enabled
+        reportBattery()
+    }
+
+    private fun reportBattery() {
+        val reading = lastReading ?: return
+        val alert = if (_batteryAlerts.value) batteryAlert(reading) else null
+        phone.value?.updateStatus(reading.level, reading.charging, alert)
     }
 
     fun setOpenOnComputer(enabled: Boolean) {
@@ -321,6 +341,7 @@ class Connection(private val app: Application) {
         private const val KEEP_CONNECTED = "keep_connected"
         private const val AUTO_ACCEPT = "auto_accept"
         private const val OPEN_ON_COMPUTER = "open_on_computer"
+        private const val BATTERY_ALERTS = "battery_alerts"
         private const val BACKGROUND_TIP_DISMISSED = "background_tip_dismissed"
         private const val ONLINE_TIMEOUT_MS = 8_000L
     }
