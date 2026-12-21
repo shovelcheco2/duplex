@@ -173,7 +173,13 @@ class Connection(private val app: Application) {
 
     fun setVisible(shown: Boolean) {
         visible = (visible + if (shown) 1 else -1).coerceAtLeast(0)
-        if (shown) reconnectIfDown() else refresh()
+        refresh()
+        if (shown) reconnectIfDown()
+    }
+
+    fun reconnect() {
+        refresh()
+        reconnectIfDown()
     }
 
     private fun reconnectIfDown() {

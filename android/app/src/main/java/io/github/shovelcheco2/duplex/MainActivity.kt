@@ -1,10 +1,12 @@
 package io.github.shovelcheco2.duplex
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateFormat
@@ -286,6 +288,29 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     }
     var compose by rememberSaveable { mutableStateOf<String?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var tile by remember { mutableStateOf(ConnectionTile.isEnabled(context)) }
+    val setTile = { enabled: Boolean ->
+        ConnectionTile.setEnabled(context, enabled)
+        tile = enabled
+        if (enabled) {
+            context.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                ConnectionTile.component(context),
+                context.getString(R.string.app_name),
+                Icon.createWithResource(context, R.drawable.ic_stat_duplex),
+                context.mainExecutor,
+            ) { result ->
+                when (result) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED,
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> Unit
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> {
+                        ConnectionTile.setEnabled(context, false)
+                        tile = false
+                    }
+                    else -> model.show("Adicione o bloco Duplex pelo Editar do painel")
+                }
+            }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) model.sendUris(uris)
     }
@@ -308,7 +333,7 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
             }
         }
         item {
-            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept)) {
+            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, tile)) {
                 if (!settings) {
                     Text(
                         "Mostrar ajustes",
@@ -326,6 +351,12 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
                         "Receber arquivos sem perguntar",
                         "Fotos vão para Imagens/Duplex e o resto para Downloads/Duplex.",
                         autoAccept, model.connection::setAutoAccept,
+                    )
+                    Seam()
+                    SettingSwitch(
+                        "Bloco nas configurações rápidas",
+                        "Mostra no painel se o celular está conectado ao computador. Tocar nele reconecta.",
+                        tile, setTile,
                     )
                     Seam()
                     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -371,8 +402,9 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     }
 }
 
-private fun summary(keepConnected: Boolean, autoAccept: Boolean) =
-    listOfNotNull("fixo".takeIf { keepConnected }, "aceite auto".takeIf { autoAccept }).joinToString(" · ").ifEmpty { "padrão" }
+private fun summary(keepConnected: Boolean, autoAccept: Boolean, tile: Boolean) =
+    listOfNotNull("fixo".takeIf { keepConnected }, "aceite auto".takeIf { autoAccept }, "bloco".takeIf { tile })
+        .joinToString(" · ").ifEmpty { "padrão" }
 
 @Composable
 private fun ConnectionPanel(cred: Credential, link: Link, onRetry: () -> Unit) {

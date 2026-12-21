@@ -7,8 +7,10 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -267,6 +269,83 @@ class ClipboardTileService : TileService() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         if (isLocked) unlockAndRun { startActivityAndCollapse(open) } else startActivityAndCollapse(open)
+    }
+}
+
+/** Started from the connection tile: Android only lets the connection service come back from something on screen. */
+class ReconnectActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val connection = connection
+        lifecycleScope.launch {
+            connection.loaded.first { it }
+            connection.reconnect()
+            finish()
+        }
+    }
+}
+
+data class TileLook(val state: Int, val connected: Boolean, val subtitle: String)
+
+fun tileLook(server: String?, link: Link): TileLook = when {
+    server == null -> TileLook(Tile.STATE_UNAVAILABLE, false, "Não pareado")
+    link == Link.Revoked -> TileLook(Tile.STATE_UNAVAILABLE, false, "Pareamento removido")
+    link == Link.Online -> TileLook(Tile.STATE_ACTIVE, true, server)
+    link == Link.Connecting -> TileLook(Tile.STATE_INACTIVE, false, "Conectando")
+    else -> TileLook(Tile.STATE_INACTIVE, false, "Desconectado")
+}
+
+class ConnectionTileService : TileService() {
+    private var watcher: Job? = null
+
+    override fun onStartListening() {
+        super.onStartListening()
+        val connection = connection
+        watcher = connection.scope.launch {
+            combine(connection.credential, connection.link) { cred, link -> tileLook(cred?.serverName, link) }.collect { look ->
+                val tile = qsTile ?: return@collect
+                tile.label = getString(R.string.app_name)
+                tile.subtitle = look.subtitle
+                tile.icon = Icon.createWithResource(
+                    this@ConnectionTileService,
+                    if (look.connected) R.drawable.ic_stat_duplex else R.drawable.ic_tile_disconnected,
+                )
+                tile.state = look.state
+                tile.updateTile()
+            }
+        }
+    }
+
+    override fun onStopListening() {
+        watcher?.cancel()
+        watcher = null
+        super.onStopListening()
+    }
+
+    override fun onClick() {
+        super.onClick()
+        val connection = connection
+        // Without "keep connected" the link only lives while the app is open, so the tile opens it.
+        val target = if (connection.link.value == Link.Online || !connection.keepConnected.value) MainActivity::class.java
+        else ReconnectActivity::class.java
+        val open = PendingIntent.getActivity(this, 0, Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        if (isLocked) unlockAndRun { startActivityAndCollapse(open) } else startActivityAndCollapse(open)
+    }
+}
+
+/** The tile is opt-in: its component ships disabled, which also keeps it out of the panel's edit list. */
+object ConnectionTile {
+    fun component(context: Context) = ComponentName(context, ConnectionTileService::class.java)
+
+    fun isEnabled(context: Context) =
+        context.packageManager.getComponentEnabledSetting(component(context)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        context.packageManager.setComponentEnabledSetting(
+            component(context),
+            if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP,
+        )
     }
 }
 
