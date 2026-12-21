@@ -221,7 +221,7 @@ class Notifier:
                 log.warning("não consegui abrir: %s", e.message)
 
         self.connection.call_with_unix_fd_list(
-            PORTAL, PORTAL_PATH, PORTAL + ".OpenURI", method, params, None,
+            PORTAL, PORTAL_PATH, "org.freedesktop.portal.OpenURI", method, params, None,
             Gio.DBusCallFlags.NONE, 5000, fds, None, done,
         )
 
