@@ -28,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Keeps the session alive with the screen off. Android only allows that from a foreground
@@ -172,6 +173,7 @@ class ShareActivity : ComponentActivity() {
                 finish()
                 return@launch
             }
+            Shortcuts.reportUsed(this@ShareActivity)
             val uris = sharedUris(intent)
             val text = intent.getStringExtra(Intent.EXTRA_TEXT)
             when {
@@ -280,6 +282,12 @@ class ReconnectActivity : ComponentActivity() {
         lifecycleScope.launch {
             connection.loaded.first { it }
             connection.reconnect()
+            val app = applicationContext
+            connection.scope.launch {
+                val server = connection.serverName ?: return@launch
+                val online = withTimeoutOrNull(10_000) { connection.link.first { it == Link.Online } } != null
+                toast(app, if (online) "Conectado a $server" else "$server não encontrado na rede")
+            }
             finish()
         }
     }
@@ -365,6 +373,9 @@ object Shortcuts {
             .build()
         ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
     }
+
+    // The share sheet ranks direct-share targets by reported use.
+    fun reportUsed(context: Context) = ShortcutManagerCompat.reportShortcutUsed(context, ID)
 
     fun remove(context: Context) = ShortcutManagerCompat.removeLongLivedShortcuts(context, listOf(ID))
 }
