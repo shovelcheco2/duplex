@@ -14,7 +14,7 @@ from gi.repository import Adw, Gdk, Gio, Gtk, PangoCairo  # noqa: E402
 from .window import Window  # noqa: E402
 
 APP_ID = "io.github.shovelcheco2.Duplex"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 
 class Application(Adw.Application):
