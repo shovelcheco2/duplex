@@ -1,4 +1,5 @@
 import logging
+import os
 from pathlib import Path
 
 from gi.repository import Gio, GLib
@@ -20,6 +21,28 @@ BATCH_MS = 1500
 def _preview(text: str) -> str:
     line = " ".join(text.split())
     return line if len(line) <= PREVIEW else line[: PREVIEW - 1] + "…"
+
+
+# Received files are untrusted: only types whose default handler is a viewer open by themselves.
+def _safe_type(content_type: str) -> bool:
+    mime = Gio.content_type_get_mime_type(content_type) or ""
+    if mime == "image/svg+xml":
+        return False
+    return mime.startswith(("image/", "video/", "audio/")) or mime in ("application/pdf", "text/plain")
+
+
+def safe_to_open(path: str) -> bool:
+    file = Path(path)
+    try:
+        if not file.is_file() or os.access(file, os.X_OK):
+            return False
+        with file.open("rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return False
+    by_name, _ = Gio.content_type_guess(file.name, None)
+    by_content, _ = Gio.content_type_guess(None, head)
+    return _safe_type(by_name) and _safe_type(by_content)
 
 
 def _markup_escape(text: str) -> str:
@@ -61,6 +84,8 @@ class Notifier:
                 self._show(f"Link de {source}", data.content, {"open": ("Abrir", data.content)})
             else:
                 self._show(f"Texto de {source}", _preview(data.content), {})
+        elif event == "open-link" and isinstance(data, str):
+            self._launch(data)
         elif event == "file-received" and isinstance(data, Transfer) and data.path:
             self._batch(data)
         elif event == "transfer-changed" and isinstance(data, Transfer) and data.direction == "in":
@@ -84,8 +109,12 @@ class Notifier:
         items = self._batches.pop(device_id, [])
         if len(items) == 1:
             self._file(items[0])
+            if items[0].open and safe_to_open(items[0].path):
+                self._launch(Path(items[0].path).as_uri())
         elif items:
             self._files(items)
+            if all(i.open for i in items):
+                self._launch("folder:" + "\n".join(Path(i.path).as_uri() for i in items))
         return GLib.SOURCE_REMOVE
 
     def _files(self, items: list[Transfer]) -> None:

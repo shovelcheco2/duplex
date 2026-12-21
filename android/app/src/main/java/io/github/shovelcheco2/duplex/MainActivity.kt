@@ -278,6 +278,7 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     val activity by model.connection.activity.collectAsStateWithLifecycle()
     val keepConnected by model.connection.keepConnected.collectAsStateWithLifecycle()
     val autoAccept by model.connection.autoAccept.collectAsStateWithLifecycle()
+    val openOnComputer by model.connection.openOnComputer.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -333,7 +334,7 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
             }
         }
         item {
-            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, tile)) {
+            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, openOnComputer, tile)) {
                 if (!settings) {
                     Text(
                         "Mostrar ajustes",
@@ -351,6 +352,12 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
                         "Receber arquivos sem perguntar",
                         "Fotos vão para Imagens/Duplex e o resto para Downloads/Duplex.",
                         autoAccept, model.connection::setAutoAccept,
+                    )
+                    Seam()
+                    SettingSwitch(
+                        "Abrir no computador o que eu enviar",
+                        "Links e arquivos mandados pelo app ou pelo Compartilhar abrem sozinhos no computador. O que você copia continua só indo para a área de transferência.",
+                        openOnComputer, model.connection::setOpenOnComputer,
                     )
                     Seam()
                     SettingSwitch(
@@ -402,8 +409,11 @@ private fun ConnectedScreen(cred: Credential, model: MainViewModel, padding: Pad
     }
 }
 
-private fun summary(keepConnected: Boolean, autoAccept: Boolean, tile: Boolean) =
-    listOfNotNull("fixo".takeIf { keepConnected }, "aceite auto".takeIf { autoAccept }, "bloco".takeIf { tile })
+private fun summary(keepConnected: Boolean, autoAccept: Boolean, openOnComputer: Boolean, tile: Boolean) =
+    listOfNotNull(
+        "fixo".takeIf { keepConnected }, "aceite auto".takeIf { autoAccept },
+        "abrir no PC".takeIf { openOnComputer }, "bloco".takeIf { tile },
+    )
         .joinToString(" · ").ifEmpty { "padrão" }
 
 @Composable

@@ -1,5 +1,7 @@
+import dataclasses
 import time
 
+import pytest
 from gi.repository import GLib
 
 from duplex_service import notify
@@ -58,3 +60,59 @@ def test_several_photos_become_one_notification(monkeypatch):
 def test_single_file_keeps_its_own_notification(monkeypatch):
     shown = collect(monkeypatch, [received("nota.pdf", "application/pdf")])
     assert [s[0] for s in shown] == ["Arquivo recebido"]
+
+
+def opened(monkeypatch, items):
+    launched = []
+    notifier = notify.Notifier(FakeHub(), FakeConnection())
+    monkeypatch.setattr(notifier, "_show", lambda *a, **k: None)
+    monkeypatch.setattr(notifier, "_launch", launched.append)
+    monkeypatch.setattr(notify, "BATCH_MS", 20)
+    for item in items:
+        notifier._on_event("file-received", item)
+    done = []
+    GLib.timeout_add(100, lambda: done.append(True))
+    context = GLib.MainContext.default()
+    while not done:
+        context.iteration(True)
+    notifier.close()
+    return launched
+
+
+def written(tmp_path, name, data, open_=True):
+    (tmp_path / name).write_bytes(data)
+    return dataclasses.replace(received(name, "application/octet-stream", folder=str(tmp_path)), open=open_)
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(32)
+
+
+def test_asked_photo_opens(monkeypatch, tmp_path):
+    assert opened(monkeypatch, [written(tmp_path, "f.png", PNG)]) == [(tmp_path / "f.png").as_uri()]
+
+
+def test_not_asked_does_not_open(monkeypatch, tmp_path):
+    assert opened(monkeypatch, [written(tmp_path, "f.png", PNG, open_=False)]) == []
+
+
+@pytest.mark.parametrize("name, data", [
+    ("run.sh", b"#!/bin/sh\necho oi\n"),
+    ("nota.txt", b"#!/bin/sh\necho oi\n"),
+    ("app.desktop", b"[Desktop Entry]\nExec=true\n"),
+    ("f.png", b"#!/bin/sh\necho oi\n"),
+    ("f.svg", b'<svg xmlns="http://www.w3.org/2000/svg"/>'),
+])
+def test_unsafe_file_does_not_open(monkeypatch, tmp_path, name, data):
+    assert opened(monkeypatch, [written(tmp_path, name, data)]) == []
+
+
+def test_executable_does_not_open(monkeypatch, tmp_path):
+    item = written(tmp_path, "f.png", PNG)
+    (tmp_path / "f.png").chmod(0o755)
+    assert opened(monkeypatch, [item]) == []
+
+
+def test_several_asked_files_open_the_folder(monkeypatch, tmp_path):
+    items = [written(tmp_path, f"f{i}.png", PNG) for i in range(2)]
+    uris = "\n".join((tmp_path / f"f{i}.png").as_uri() for i in range(2))
+    assert opened(monkeypatch, items) == ["folder:" + uris]

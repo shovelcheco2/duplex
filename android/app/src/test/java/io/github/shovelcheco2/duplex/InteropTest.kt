@@ -102,7 +102,8 @@ class InteropTest {
         val received = Files.createTempDirectory("duplex-phone").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         var autoAccept = false
-        val phone = Phone(cred, "Teste JVM", DirSink(received), scope, autoAccept = { autoAccept })
+        // The upload is a .bin, which the desktop never opens: this checks it accepts the flag without launching anything.
+        val phone = Phone(cred, "Teste JVM", DirSink(received), scope, autoAccept = { autoAccept }, openOnArrival = { true })
         val events = java.util.concurrent.CopyOnWriteArrayList<PhoneEvent>()
         scope.launch { phone.events.collect { events.add(it) } }
         try {

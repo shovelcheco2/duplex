@@ -191,6 +191,8 @@ class Hub:
                     self.emit("activity-added", item)
                     # Sharing a text or link to the computer is meant to be pasted there.
                     self.emit("clipboard-received", content)
+                    if msg.payload.get("open"):
+                        self.emit("open-link", content)
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
             case "clipboard.set":
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))

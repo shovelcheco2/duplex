@@ -226,3 +226,19 @@ def test_clipboard_goes_both_ways_without_history(tmp_path):
             assert await server.hub.send_clipboard("fica guardado") == 1
 
     run(scenario())
+
+
+def test_link_opens_only_when_asked_and_only_once(tmp_path):
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            events = Events(server.hub)
+            asked = protocol.build("link.offer", {"url": "https://exemplo.com/a", "open": True})
+            plain = protocol.build("link.offer", {"url": "https://exemplo.com/b"})
+            async with connected(port, cred) as ws:
+                for raw in (asked, asked, plain):
+                    await ws.send_str(raw)
+                    assert (await receive(ws)).type == "ack"
+            assert events.of("open-link") == ["https://exemplo.com/a"]
+
+    run(scenario())

@@ -117,6 +117,8 @@ object Protocol {
             text.length() in 1..MAX_TEXT_LENGTH && !text.hasLoneSurrogate()
     }
 
+    private fun openFlag(p: JSONObject) = !p.has("open") || p.get("open") is Boolean
+
     private fun transferRef(p: JSONObject) = p.keySet() == setOf("transfer_id") && isUuid(p.get("transfer_id"))
 
     private val payloadChecks: Map<String, (JSONObject) -> Boolean> = mapOf(
@@ -144,11 +146,11 @@ object Protocol {
         },
         "text.offer" to ::textPayload,
         "clipboard.set" to ::textPayload,
-        "link.offer" to { p -> p.keySet() == setOf("url") && validUrl(p.get("url")) },
+        "link.offer" to { p -> p.keySet() - "open" == setOf("url") && validUrl(p.get("url")) && openFlag(p) },
         "transfer.offer" to { p ->
             val type = p.opt("mime") as? String
             val hash = p.opt("sha256") as? String
-            p.keySet() == setOf("transfer_id", "name", "size", "sha256", "mime") &&
+            p.keySet() - "open" == setOf("transfer_id", "name", "size", "sha256", "mime") && openFlag(p) &&
                 isUuid(p.get("transfer_id")) &&
                 validFileName(p.get("name")) &&
                 isInt(p.get("size"), 0L..MAX_FILE_SIZE) &&

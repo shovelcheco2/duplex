@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard")
+CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
@@ -98,15 +98,20 @@ def _check_text(payload: dict) -> bool:
     return payload.keys() == {"text"} and valid_text(payload["text"])
 
 
+def _open_flag(payload: dict) -> bool:
+    return type(payload.get("open", False)) is bool
+
+
 def _check_link(payload: dict) -> bool:
-    return payload.keys() == {"url"} and valid_url(payload["url"])
+    return payload.keys() - {"open"} == {"url"} and valid_url(payload["url"]) and _open_flag(payload)
 
 
 def _check_offer(payload: dict) -> bool:
     mime = payload.get("mime")
     sha = payload.get("sha256")
     return (
-        payload.keys() == {"transfer_id", "name", "size", "sha256", "mime"}
+        payload.keys() - {"open"} == {"transfer_id", "name", "size", "sha256", "mime"}
+        and _open_flag(payload)
         and is_uuid(payload["transfer_id"])
         and valid_file_name(payload["name"])
         and _is_int(payload["size"], 0, MAX_FILE_SIZE)

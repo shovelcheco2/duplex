@@ -48,6 +48,7 @@ class Transfer:
     transferred: int = 0
     path: str | None = None
     code: str | None = None
+    open: bool = False
 
     @property
     def finished(self) -> bool:
@@ -82,11 +83,17 @@ _MIGRATIONS = (
     "name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, mime TEXT NOT NULL,"
     "state TEXT NOT NULL, at TEXT NOT NULL, transferred INTEGER NOT NULL, path TEXT, code TEXT);"
     "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    "ALTER TABLE transfers ADD COLUMN open INTEGER NOT NULL DEFAULT 0",
 )
 
 _DEVICE_COLUMNS = "id, name, paired_at, last_seen, battery, charging, status_at"
 _ACTIVITY_COLUMNS = "id, device_id, direction, kind, content, at, delivered"
-_TRANSFER_COLUMNS = "id, device_id, direction, name, size, sha256, mime, state, at, transferred, path, code"
+_TRANSFER_COLUMNS = "id, device_id, direction, name, size, sha256, mime, state, at, transferred, path, code, open"
+
+
+def _transfer(row) -> Transfer:
+    *head, open_ = row
+    return Transfer(*head, open=bool(open_))
 
 
 def _device(row) -> Device:
@@ -194,7 +201,7 @@ class DeviceStore:
 
     def transfers(self, limit: int = 200) -> list[Transfer]:
         rows = self._db.execute(f"SELECT {_TRANSFER_COLUMNS} FROM transfers ORDER BY at DESC LIMIT ?", (limit,))
-        return [Transfer(*row) for row in rows]
+        return [_transfer(row) for row in rows]
 
     def clear_finished_transfers(self) -> None:
         with self._db:

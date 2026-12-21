@@ -166,6 +166,37 @@
       "payload": {
         "text": "copiado no computador"
       }
+    },
+    {
+      "v": 1,
+      "type": "link.offer",
+      "id": "0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d",
+      "payload": {
+        "url": "https://exemplo.com/",
+        "open": true
+      }
+    },
+    {
+      "v": 1,
+      "type": "link.offer",
+      "id": "0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d",
+      "payload": {
+        "url": "https://exemplo.com/",
+        "open": false
+      }
+    },
+    {
+      "v": 1,
+      "type": "transfer.offer",
+      "id": "0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d",
+      "payload": {
+        "transfer_id": "7f1c9a52-3b0e-4c8e-9d6f-2a4b5c6d7e8f",
+        "name": "foto.jpg",
+        "size": 10,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mime": "image/jpeg",
+        "open": true
+      }
     }
   ],
   "invalid": [
@@ -375,6 +406,26 @@
     },
     {
       "raw": "{\"v\": 1, \"type\": \"clipboard.set\", \"id\": \"5a2e7c14-9b3d-4f60-8e1a-c7d2b9f04e37\", \"payload\": {\"text\": \"\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"link.offer\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"url\": \"https://exemplo.com/\", \"open\": 1}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"link.offer\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"url\": \"https://exemplo.com/\", \"open\": \"true\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"transfer.offer\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"transfer_id\": \"7f1c9a52-3b0e-4c8e-9d6f-2a4b5c6d7e8f\", \"name\": \"foto.jpg\", \"size\": 10, \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"mime\": \"image/jpeg\", \"open\": null}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"text.offer\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"text\": \"oi\", \"open\": true}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"clipboard.set\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"text\": \"oi\", \"open\": true}}",
       "error": "bad_payload"
     }
   ]

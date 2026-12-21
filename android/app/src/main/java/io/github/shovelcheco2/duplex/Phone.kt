@@ -119,12 +119,14 @@ class Phone(
     base: OkHttpClient = OkHttpClient(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val autoAccept: () -> Boolean = { false },
+    private val openOnArrival: () -> Boolean = { false },
     private val locate: suspend (ByteArray, Address) -> Address? = { _, _ -> null },
     private val onMoved: (Address) -> Unit = {},
 ) {
     // Starts at the paired address; discovery may move it when the computer's IP changes.
     @Volatile private var address = Address(credential.host, credential.port)
     @Volatile private var moved = false
+    @Volatile private var serverOpens = false
 
     private val http = base.newBuilder()
         .pinnedTo(credential.fingerprint)
@@ -259,6 +261,8 @@ class Phone(
         when (msg.type) {
             "hello" -> {
                 failures = 0
+                val caps = msg.payload.getJSONArray("capabilities")
+                serverOpens = (0 until caps.length()).any { caps.get(it) == "open" }
                 if (moved) {
                     moved = false
                     onMoved(address)
@@ -350,7 +354,10 @@ class Phone(
 
     suspend fun sendText(text: String) = offer("text", text, JSONObject().put("text", text))
 
-    suspend fun sendLink(url: String) = offer("link", url, JSONObject().put("url", url))
+    suspend fun sendLink(url: String) = offer("link", url, JSONObject().put("url", url).withOpen())
+
+    /** Only for what the user sends on purpose; a copy is meant to be pasted, never opened. */
+    private fun JSONObject.withOpen() = apply { if (openOnArrival() && serverOpens) put("open", true) }
 
     // Unacknowledged offers stay in the outbox and go again after the next hello.
     private suspend fun offer(kind: String, content: String, payload: JSONObject): Activity = lock.withLock {
@@ -404,6 +411,7 @@ class Phone(
             .put("size", source.size)
             .put("sha256", sha256Hex(digest))
             .put("mime", source.mime.takeIf(Protocol::validMime) ?: "application/octet-stream")
+            .withOpen()
         val raw = Protocol.build("transfer.offer", payload)
         val item = TransferItem(id, false, source.name, source.size, payload.getString("mime"), TransferState.OFFERED)
         lock.withLock {

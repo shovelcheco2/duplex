@@ -79,6 +79,9 @@ class Connection(private val app: Application) {
     private val _autoAccept = MutableStateFlow(prefs.getBoolean(AUTO_ACCEPT, true))
     val autoAccept: StateFlow<Boolean> = _autoAccept.asStateFlow()
 
+    private val _openOnComputer = MutableStateFlow(prefs.getBoolean(OPEN_ON_COMPUTER, false))
+    val openOnComputer: StateFlow<Boolean> = _openOnComputer.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -147,6 +150,7 @@ class Connection(private val app: Application) {
         phone.value = Phone(
             cred, deviceName, sink, scope,
             autoAccept = { _autoAccept.value },
+            openOnArrival = { _openOnComputer.value },
             locate = discovery::find,
             onMoved = { address -> scope.launch { moveTo(cred, address) } },
         )
@@ -195,6 +199,11 @@ class Connection(private val app: Application) {
     fun setAutoAccept(enabled: Boolean) {
         prefs.edit().putBoolean(AUTO_ACCEPT, enabled).apply()
         _autoAccept.value = enabled
+    }
+
+    fun setOpenOnComputer(enabled: Boolean) {
+        prefs.edit().putBoolean(OPEN_ON_COMPUTER, enabled).apply()
+        _openOnComputer.value = enabled
     }
 
     fun retry() {
@@ -297,6 +306,7 @@ class Connection(private val app: Application) {
     companion object {
         private const val KEEP_CONNECTED = "keep_connected"
         private const val AUTO_ACCEPT = "auto_accept"
+        private const val OPEN_ON_COMPUTER = "open_on_computer"
         private const val ONLINE_TIMEOUT_MS = 8_000L
     }
 }

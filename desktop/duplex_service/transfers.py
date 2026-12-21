@@ -189,7 +189,8 @@ class Transfers:
                 reason = item.code or "declined"
                 await self._send(device_id, protocol.build("transfer.reject", {"transfer_id": item.id, "reason": reason}))
             return
-        item = Transfer(p["transfer_id"], device_id, "in", p["name"], p["size"], p["sha256"], p["mime"], "offered", now())
+        item = Transfer(p["transfer_id"], device_id, "in", p["name"], p["size"], p["sha256"], p["mime"], "offered", now(),
+                        open=p.get("open", False))
         log.info("oferta de arquivo de %s bytes", item.size)
         self._set(item)
         reason = self._refusal(item)
