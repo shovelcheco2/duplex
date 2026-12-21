@@ -11,6 +11,8 @@ log = logging.getLogger("duplex")
 
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
+PORTAL = "org.freedesktop.portal.Desktop"
+PORTAL_PATH = "/org/freedesktop/portal/desktop"
 APP_NAME = "Duplex"
 ICON = "io.github.shovelcheco2.Duplex"
 PREVIEW = 120
@@ -43,6 +45,13 @@ def safe_to_open(path: str) -> bool:
     by_name, _ = Gio.content_type_guess(file.name, None)
     by_content, _ = Gio.content_type_guess(None, head)
     return _safe_type(by_name) and _safe_type(by_content)
+
+
+# Nautilus opens one window per item given to ShowItems, so a batch shows its folder instead.
+def reveal(uris: list[str]) -> tuple[str, list[str]]:
+    if len(uris) == 1:
+        return "ShowItems", uris
+    return "ShowFolders", sorted({Gio.File.new_for_uri(u).get_parent().get_uri() for u in uris})
 
 
 def _markup_escape(text: str) -> str:
@@ -181,15 +190,40 @@ class Notifier:
             if target == "app:":
                 self._activate_app()
             elif target.startswith("folder:"):
+                method, uris = reveal(target.removeprefix("folder:").split("\n"))
                 self.connection.call(
                     "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
-                    "ShowItems", GLib.Variant("(ass)", (target.removeprefix("folder:").split("\n"), "")), None,
-                    Gio.DBusCallFlags.NONE, 5000, None, None,
+                    method, GLib.Variant("(ass)", (uris, "")), None, Gio.DBusCallFlags.NONE, 5000, None, None,
                 )
+            elif target.startswith("file:"):
+                self._portal_open_file(Gio.File.new_for_uri(target).get_path())
             else:
-                Gio.AppInfo.launch_default_for_uri(target, None)
-        except GLib.Error as e:
-            log.warning("não consegui abrir: %s", e.message)
+                self._portal_call("OpenURI", GLib.Variant("(ssa{sv})", ("", target, {})), None)
+        except (GLib.Error, OSError) as e:
+            log.warning("não consegui abrir: %s", e)
+
+    # The portal starts the handler outside this unit: a child of the service would inherit its
+    # sandbox (NoNewPrivileges, read-only /), and browsers that need their setuid helper abort.
+    def _portal_open_file(self, path: str) -> None:
+        fd = os.open(path, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
+        fds = Gio.UnixFDList.new()
+        try:
+            index = fds.append(fd)
+        finally:
+            os.close(fd)
+        self._portal_call("OpenFile", GLib.Variant("(sha{sv})", ("", index, {})), fds)
+
+    def _portal_call(self, method: str, params: GLib.Variant, fds: Gio.UnixFDList | None) -> None:
+        def done(conn, result):
+            try:
+                conn.call_with_unix_fd_list_finish(result)
+            except GLib.Error as e:
+                log.warning("não consegui abrir: %s", e.message)
+
+        self.connection.call_with_unix_fd_list(
+            PORTAL, PORTAL_PATH, PORTAL + ".OpenURI", method, params, None,
+            Gio.DBusCallFlags.NONE, 5000, fds, None, done,
+        )
 
     def _activate_app(self) -> None:
         app = Gio.DesktopAppInfo.new(ICON + ".desktop")

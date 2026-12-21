@@ -116,3 +116,12 @@ def test_several_asked_files_open_the_folder(monkeypatch, tmp_path):
     items = [written(tmp_path, f"f{i}.png", PNG) for i in range(2)]
     uris = "\n".join((tmp_path / f"f{i}.png").as_uri() for i in range(2))
     assert opened(monkeypatch, items) == ["folder:" + uris]
+
+
+def test_reveal_selects_a_single_file():
+    assert notify.reveal(["file:///tmp/x/a.jpg"]) == ("ShowItems", ["file:///tmp/x/a.jpg"])
+
+
+def test_reveal_opens_each_folder_of_a_batch_once():
+    uris = ["file:///tmp/x/a.jpg", "file:///tmp/x/b.jpg", "file:///tmp/y/c.pdf"]
+    assert notify.reveal(uris) == ("ShowFolders", ["file:///tmp/x", "file:///tmp/y"])
