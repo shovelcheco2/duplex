@@ -16,6 +16,9 @@ O envio acontece pelos menus que você já usa: Compartilhar no Android, clique 
 - Fotos e vídeos em Imagens/Duplex, nos dois lados, aceitos sem perguntar
 - O que o computador mandar com a tela do celular apagada chega quando ela acender
 - Bateria do celular na janela do computador
+- Histórico guardado nos dois lados; apagar um item de um lado apaga do outro
+- Opcional: links e arquivos mandados do celular abrem sozinhos no computador
+- Opcional: bloco nas configurações rápidas do Android que mostra a conexão e reconecta com um toque
 - Em qualquer Wi-Fi onde os dois estiverem, eles se acham sozinhos, sem parear de novo
 - Pareamento por QR, uma vez só
 
@@ -78,9 +81,19 @@ No computador, abra o Duplex e clique em **Parear**. No celular, abra o Duplex, 
 
 Várias fotos de uma vez viram uma só notificação no computador, com **Mostrar na pasta**.
 
+### Abrir direto no computador
+
+Desligado por padrão. Ligue em **Ajustes → Abrir no computador o que eu enviar**, no app do celular. A partir daí, o que você mandar pelo app ou pelo Compartilhar abre sozinho no computador: links no navegador, e fotos, vídeos, áudios, PDFs e textos no app padrão. Se mandar vários arquivos de uma vez, abre a pasta. O que você copia continua só indo para a área de transferência. Programas, scripts e qualquer outro tipo de arquivo nunca abrem sozinhos: ficam na pasta e na notificação.
+
+### Bloco de conexão
+
+Também desligado por padrão. Em **Ajustes → Bloco nas configurações rápidas**, o Android pergunta se pode adicionar o bloco **Duplex** ao painel. Ele fica aceso com o celular conectado e apagado sem conexão; tocar nele reconecta, inclusive depois que a economia de bateria fechou o app. Desligar a opção tira o bloco do painel. Se o sistema fechar o Duplex com frequência, marque o app como **Sem restrições** nas configurações de bateria.
+
 ### Janela e app
 
 Os dois mostram o mesmo painel: o aparelho do outro lado, se está conectado e o endereço na rede. O computador mostra também a bateria do celular. Abaixo vem o registro de tudo que passou, separado por dia. Cada linha tem hora, sentido, miniatura da foto ou tipo do arquivo, onde foi salvo e tamanho, com botões para abrir, mostrar na pasta ou copiar.
+
+O registro fica guardado nos dois aparelhos. Para apagar um item, use a lixeira na linha (computador) ou toque e segure na linha (celular); **Limpar histórico** fica no menu. Os dois pedem confirmação, e o que for apagado de um lado some do outro, mesmo que o outro esteja desconectado na hora: a exclusão é aplicada quando ele voltar. Apagar do histórico não apaga o arquivo recebido.
 
 ### Atalhos
 
@@ -105,6 +118,7 @@ Os dois mostram o mesmo painel: o aparelho do outro lado, se está conectado e o
 | `send ARQUIVO…` | envia arquivos ao celular pareado |
 | `send-text ID TEXTO`, `send-link ID URL`, `send-file ID ARQUIVO` | envia a um aparelho específico |
 | `transfers`, `accept ID`, `reject ID`, `cancel ID` | lista e controla transferências |
+| `history`, `forget [ID…]` | lista textos e links; apaga itens do histórico aqui e no celular (sem ID, limpa tudo) |
 | `revoke ID` | remove um pareamento |
 
 ### Outros apps
