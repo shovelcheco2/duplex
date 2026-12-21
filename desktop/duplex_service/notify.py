@@ -173,7 +173,7 @@ class Notifier:
         def shown(notification_id: int) -> None:
             self._battery[data.device_id] = notification_id
 
-        self._show(summary, body, {}, replaces=self._battery.get(data.device_id, 0), on_shown=shown)
+        self._show(summary, body, {}, replaces=self._battery.get(data.device_id, 0), on_shown=shown, urgent=True)
 
     def _show(
         self,
@@ -183,11 +183,15 @@ class Notifier:
         image: str | None = None,
         replaces: int = 0,
         on_shown: Callable[[int], None] | None = None,
+        urgent: bool = False,
     ) -> None:
         flat = [x for key, (label, _target) in actions.items() for x in (key, label)]
         hints = {"desktop-entry": GLib.Variant("s", ICON)}
         if image:
             hints["image-path"] = GLib.Variant("s", image)
+        if urgent:
+            # Critical urgency is what GNOME still shows with Do Not Disturb on.
+            hints["urgency"] = GLib.Variant("y", 2)
         params = GLib.Variant(
             "(susssasa{sv}i)", (APP_NAME, replaces, ICON, summary, _markup_escape(body), flat, hints, -1)
         )

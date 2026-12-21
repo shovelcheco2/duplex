@@ -152,8 +152,8 @@ def test_battery_alert_replaces_and_then_withdraws_its_notification(monkeypatch)
     notifier = notify.Notifier(FakeHub(), Connection())
     shown = []
 
-    def show(summary, body, actions, image=None, replaces=0, on_shown=None):
-        shown.append((summary, body, replaces))
+    def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False):
+        shown.append((summary, body, replaces, urgent))
         on_shown(7)
 
     monkeypatch.setattr(notifier, "_show", show)
@@ -162,8 +162,8 @@ def test_battery_alert_replaces_and_then_withdraws_its_notification(monkeypatch)
     notifier._on_event("battery-alert", BatteryAlert("dev", None, 99))
     notifier._on_event("battery-alert", BatteryAlert("dev", None, 98))
     assert shown == [
-        ("Bateria baixa no Celular", "15%. Conecte o carregador.", 0),
-        ("Celular carregado", "100%. Já pode tirar da tomada.", 7),
+        ("Bateria baixa no Celular", "15%. Conecte o carregador.", 0, True),
+        ("Celular carregado", "100%. Já pode tirar da tomada.", 7, True),
     ]
     assert calls == [("CloseNotification", (7,))]
     notifier.close()
