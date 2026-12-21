@@ -114,7 +114,7 @@ private suspend fun Call.executeCancellable(): Response {
     return execute()
 }
 
-private data class Status(val battery: Int, val charging: Boolean, val alert: String?)
+private data class Status(val battery: Int, val charging: Boolean, val alert: String?, val urgent: Boolean)
 
 class Phone(
     private val credential: Credential,
@@ -423,11 +423,16 @@ class Phone(
     private fun statusMessage(status: Status) = Protocol.build(
         "device.status",
         JSONObject().put("battery", status.battery).put("charging", status.charging)
-            .apply { if (status.alert != null && serverAlerts) put("alert", status.alert) },
+            .apply {
+                if (status.alert != null && serverAlerts) {
+                    put("alert", status.alert)
+                    if (status.urgent) put("urgent", true)
+                }
+            },
     )
 
-    fun updateStatus(battery: Int, charging: Boolean, alert: String?) {
-        val status = Status(battery.coerceIn(0, 100), charging, alert)
+    fun updateStatus(battery: Int, charging: Boolean, alert: String?, urgent: Boolean = false) {
+        val status = Status(battery.coerceIn(0, 100), charging, alert, urgent)
         if (status == lastStatus) return
         lastStatus = status
         if (_link.value == Link.Online) send(statusMessage(status))

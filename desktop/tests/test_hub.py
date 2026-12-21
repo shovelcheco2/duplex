@@ -48,10 +48,12 @@ def test_presence_and_status(tmp_path):
 
 
 def test_battery_alert_is_announced_only_when_it_changes(tmp_path):
-    def status(battery, charging, alert=None):
+    def status(battery, charging, alert=None, urgent=False):
         payload = {"battery": battery, "charging": charging}
         if alert:
             payload["alert"] = alert
+        if urgent:
+            payload["urgent"] = True
         return protocol.build("device.status", payload)
 
     async def scenario():
@@ -59,7 +61,7 @@ def test_battery_alert_is_announced_only_when_it_changes(tmp_path):
             cred = await paired(server, port)
             events = Events(server.hub)
             for steps in ([status(30, False), status(15, False, "low"), status(14, False, "low")],
-                          [status(14, False, "low"), status(15, True), status(100, True, "full")]):
+                          [status(14, False, "low"), status(15, True), status(100, True, "full"), status(100, True, "full", urgent=True)]):
                 async with connected(port, cred) as ws:
                     await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": []}))
                     assert (await receive(ws)).type == "hello"
@@ -71,6 +73,7 @@ def test_battery_alert_is_announced_only_when_it_changes(tmp_path):
                 BatteryAlert(cred.device_id, "low", 15),
                 BatteryAlert(cred.device_id, None, 15),
                 BatteryAlert(cred.device_id, "full", 100),
+                BatteryAlert(cred.device_id, "full", 100, urgent=True),
             ]
 
     run(scenario())

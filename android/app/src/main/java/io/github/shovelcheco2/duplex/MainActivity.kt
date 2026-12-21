@@ -309,6 +309,7 @@ private fun ConnectedScreen(
     val autoAccept by model.connection.autoAccept.collectAsStateWithLifecycle()
     val openOnComputer by model.connection.openOnComputer.collectAsStateWithLifecycle()
     val batteryAlerts by model.connection.batteryAlerts.collectAsStateWithLifecycle()
+    val batteryUrgent by model.connection.batteryUrgent.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -406,6 +407,14 @@ private fun ConnectedScreen(
                         "O computador avisa quando a bateria do celular fica baixa e quando termina de carregar.",
                         batteryAlerts, model.connection::setBatteryAlerts,
                     )
+                    if (batteryAlerts) {
+                        Seam()
+                        SettingSwitch(
+                            "Avisos de bateria no Não perturbe",
+                            "Os avisos de bateria aparecem no computador mesmo com o Não perturbe ligado.",
+                            batteryUrgent, model.connection::setBatteryUrgent,
+                        )
+                    }
                     Seam()
                     SettingSwitch(
                         "Bloco nas configurações rápidas",

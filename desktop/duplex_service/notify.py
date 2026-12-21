@@ -173,7 +173,7 @@ class Notifier:
         def shown(notification_id: int) -> None:
             self._battery[data.device_id] = notification_id
 
-        self._show(summary, body, {}, replaces=self._battery.get(data.device_id, 0), on_shown=shown, urgent=True)
+        self._show(summary, body, {}, replaces=self._battery.get(data.device_id, 0), on_shown=shown, urgent=data.urgent)
 
     def _show(
         self,

@@ -86,8 +86,9 @@ def valid_url(value: object) -> bool:
 
 def _check_status(payload: dict) -> bool:
     return (
-        payload.keys() - {"alert"} == {"battery", "charging"}
+        payload.keys() - {"alert", "urgent"} == {"battery", "charging"}
         and payload.get("alert", "low") in BATTERY_ALERTS
+        and ("urgent" not in payload or ("alert" in payload and isinstance(payload["urgent"], bool)))
         and _is_int(payload["battery"], 0, 100)
         and type(payload["charging"]) is bool
     )

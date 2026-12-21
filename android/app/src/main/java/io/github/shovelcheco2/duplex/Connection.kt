@@ -89,6 +89,9 @@ class Connection(private val app: Application) {
     private val _batteryAlerts = MutableStateFlow(prefs.getBoolean(BATTERY_ALERTS, false))
     val batteryAlerts: StateFlow<Boolean> = _batteryAlerts.asStateFlow()
 
+    private val _batteryUrgent = MutableStateFlow(prefs.getBoolean(BATTERY_URGENT, true))
+    val batteryUrgent: StateFlow<Boolean> = _batteryUrgent.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -224,10 +227,16 @@ class Connection(private val app: Application) {
         reportBattery()
     }
 
+    fun setBatteryUrgent(enabled: Boolean) {
+        prefs.edit().putBoolean(BATTERY_URGENT, enabled).apply()
+        _batteryUrgent.value = enabled
+        reportBattery()
+    }
+
     private fun reportBattery() {
         val reading = lastReading ?: return
         val alert = if (_batteryAlerts.value) batteryAlert(reading) else null
-        phone.value?.updateStatus(reading.level, reading.charging, alert)
+        phone.value?.updateStatus(reading.level, reading.charging, alert, _batteryUrgent.value)
     }
 
     fun setOpenOnComputer(enabled: Boolean) {
@@ -342,6 +351,7 @@ class Connection(private val app: Application) {
         private const val AUTO_ACCEPT = "auto_accept"
         private const val OPEN_ON_COMPUTER = "open_on_computer"
         private const val BATTERY_ALERTS = "battery_alerts"
+        private const val BATTERY_URGENT = "battery_urgent"
         private const val BACKGROUND_TIP_DISMISSED = "background_tip_dismissed"
         private const val ONLINE_TIMEOUT_MS = 8_000L
     }

@@ -157,13 +157,13 @@ def test_battery_alert_replaces_and_then_withdraws_its_notification(monkeypatch)
         on_shown(7)
 
     monkeypatch.setattr(notifier, "_show", show)
-    notifier._on_event("battery-alert", BatteryAlert("dev", "low", 15))
+    notifier._on_event("battery-alert", BatteryAlert("dev", "low", 15, urgent=True))
     notifier._on_event("battery-alert", BatteryAlert("dev", "full", 100))
     notifier._on_event("battery-alert", BatteryAlert("dev", None, 99))
     notifier._on_event("battery-alert", BatteryAlert("dev", None, 98))
     assert shown == [
         ("Bateria baixa no Celular", "15%. Conecte o carregador.", 0, True),
-        ("Celular carregado", "100%. Já pode tirar da tomada.", 7, True),
+        ("Celular carregado", "100%. Já pode tirar da tomada.", 7, False),
     ]
     assert calls == [("CloseNotification", (7,))]
     notifier.close()

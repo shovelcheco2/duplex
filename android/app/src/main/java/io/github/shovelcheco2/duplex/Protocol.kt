@@ -142,8 +142,9 @@ object Protocol {
                 (!p.has("re") || isUuid(p.get("re")))
         },
         "device.status" to { p ->
-            p.keySet() - "alert" == setOf("battery", "charging") &&
+            p.keySet() - setOf("alert", "urgent") == setOf("battery", "charging") &&
                 (!p.has("alert") || p.get("alert") in BATTERY_ALERTS) &&
+                (!p.has("urgent") || (p.has("alert") && p.get("urgent") is Boolean)) &&
                 isInt(p.get("battery"), 0L..100L) &&
                 p.get("charging") is Boolean
         },
