@@ -14,7 +14,7 @@ object Protocol {
     const val MAX_FILE_SIZE = 1L shl 40
     const val MAX_HISTORY_IDS = 1000
     val BATTERY_ALERTS = setOf("low", "full")
-    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history")
+    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
     val RESULT_CODES = setOf("bad_hash", "bad_size", "io_error", "cancelled")
 
@@ -45,6 +45,31 @@ object Protocol {
         codePoints().anyMatch { Character.getType(it).toByte() == Character.SURROGATE }
 
     private fun String.length(): Int = codePointCount(0, length)
+
+    private fun breaksLine(cp: Int) = Character.getType(cp).toByte().let {
+        it == Character.CONTROL || it == Character.LINE_SEPARATOR || it == Character.PARAGRAPH_SEPARATOR
+    }
+
+    // Same rule as the desktop's _line: emoji joined by format characters are allowed.
+    fun validLine(value: Any?, limit: Int): Boolean =
+        value is String && value.length() in 1..limit && !value.hasLoneSurrogate() && value.codePoints().noneMatch(::breaksLine)
+
+    fun validBody(value: Any?, limit: Int): Boolean =
+        value is String && value.length() in 1..limit && !value.hasLoneSurrogate()
+
+    /** Fits free text from another app into a line: separators become spaces, then it is cut to [limit]. */
+    fun toLine(value: CharSequence?, limit: Int): String? =
+        fit(value?.toString()?.codePoints()?.map { if (breaksLine(it)) ' '.code else it }
+            ?.collect(::StringBuilder, StringBuilder::appendCodePoint, StringBuilder::append)?.toString(), limit)
+
+    fun toBody(value: CharSequence?, limit: Int): String? = fit(value?.toString(), limit)
+
+    private fun fit(value: String?, limit: Int): String? {
+        val clean = value?.codePoints()?.filter { Character.getType(it).toByte() != Character.SURROGATE }
+            ?.limit(limit.toLong())?.collect(::StringBuilder, StringBuilder::appendCodePoint, StringBuilder::append)
+            ?.toString()?.trim()
+        return clean?.takeIf { it.isNotEmpty() }
+    }
 
     fun validName(value: Any?): Boolean =
         value is String &&
@@ -166,6 +191,20 @@ object Protocol {
                 hash != null && sha256.matches(hash) &&
                 type != null && validMime(type)
         },
+        "notification.posted" to { p ->
+            val actions = p.opt("actions") as? JSONArray
+            p.keySet() - setOf("title", "text") == setOf("key", "app", "urgent", "actions") &&
+                isUuid(p.get("key")) &&
+                validLine(p.get("app"), 100) &&
+                (!p.has("title") || validLine(p.get("title"), 200)) &&
+                (!p.has("text") || validBody(p.get("text"), 2000)) &&
+                p.get("urgent") is Boolean &&
+                actions != null && actions.length() <= 8 &&
+                (0 until actions.length()).map { actions.get(it) }.let { list ->
+                    list.all { (it as? String)?.length in 1..32 } && list.toSet().size == list.size
+                }
+        },
+        "notification.removed" to { p -> p.keySet() == setOf("key") && isUuid(p.get("key")) },
         "transfer.accept" to ::transferRef,
         "transfer.cancel" to ::transferRef,
         "transfer.reject" to { p ->

@@ -13,9 +13,9 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -84,6 +85,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -323,10 +325,15 @@ private fun ConnectedScreen(
     var deleting by remember { mutableStateOf<Pair<String, String>?>(null) }
     val backgroundTip by model.connection.backgroundTip.collectAsStateWithLifecycle()
     var unrestricted by remember { mutableStateOf(BackgroundAccess.unrestricted(context)) }
+    var notificationAccess by remember { mutableStateOf(NotificationAccess.granted(context)) }
     LifecycleResumeEffect(Unit) {
         unrestricted = BackgroundAccess.unrestricted(context)
+        notificationAccess = NotificationAccess.granted(context)
         onPauseOrDispose {}
     }
+    val mirror = model.connection.mirrorNotifications.collectAsStateWithLifecycle().value && notificationAccess
+    var choosingApps by rememberSaveable { mutableStateOf(false) }
+    if (choosingApps) AppsDialog(model.connection.notificationApps, onDismiss = { choosingApps = false })
     var tile by remember { mutableStateOf(ConnectionTile.isEnabled(context)) }
     val appName = stringResource(R.string.app_name)
     val setTile = { enabled: Boolean ->
@@ -376,7 +383,7 @@ private fun ConnectedScreen(
             }
         }
         item {
-            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, openOnComputer, batteryAlerts, tile)) {
+            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, openOnComputer, batteryAlerts, mirror, tile)) {
                 if (!settings) {
                     Text(
                         "Mostrar ajustes",
@@ -413,6 +420,23 @@ private fun ConnectedScreen(
                             "Avisos de bateria no Não perturbe",
                             "Os avisos de bateria aparecem no computador mesmo com o Não perturbe ligado.",
                             batteryUrgent, model.connection::setBatteryUrgent,
+                        )
+                    }
+                    Seam()
+                    SettingSwitch(
+                        "Notificações no computador",
+                        "As notificações dos apps que você escolher aparecem no computador enquanto o celular está conectado.",
+                        mirror,
+                    ) { on ->
+                        model.connection.setMirrorNotifications(on)
+                        if (on && !notificationAccess) NotificationAccess.open(context)
+                    }
+                    if (mirror) {
+                        Text(
+                            "Escolher apps",
+                            color = Console.move,
+                            modifier = Modifier.fillMaxWidth().clickable { choosingApps = true }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                         )
                     }
                     Seam()
@@ -478,10 +502,12 @@ private fun ConnectedScreen(
     }
 }
 
-private fun summary(keepConnected: Boolean, autoAccept: Boolean, openOnComputer: Boolean, batteryAlerts: Boolean, tile: Boolean) =
+private fun summary(
+    keepConnected: Boolean, autoAccept: Boolean, openOnComputer: Boolean, batteryAlerts: Boolean, mirror: Boolean, tile: Boolean,
+) =
     listOfNotNull(
         "fixo".takeIf { keepConnected }, "aceite auto".takeIf { autoAccept },
-        "abrir no PC".takeIf { openOnComputer }, "bateria".takeIf { batteryAlerts }, "bloco".takeIf { tile },
+        "abrir no PC".takeIf { openOnComputer }, "bateria".takeIf { batteryAlerts }, "notificações".takeIf { mirror }, "bloco".takeIf { tile },
     )
         .joinToString(" · ").ifEmpty { "padrão" }
 
@@ -758,6 +784,73 @@ private fun BackgroundDialog(onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
     )
+}
+
+@Composable
+private fun AppsDialog(store: NotificationApps, onDismiss: () -> Unit) {
+    val apps by store.apps.collectAsStateWithLifecycle()
+    val sorted = apps.entries.sortedWith(compareBy({ !it.value.send }, { it.value.label.lowercase() }))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Console.raised,
+        title = { Text("Notificações no computador") },
+        text = {
+            if (sorted.isEmpty()) {
+                Text(
+                    "Nenhum app notificou ainda. Cada app aparece aqui depois da primeira notificação, desligado.",
+                    color = Console.muted,
+                )
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(sorted.size, key = { sorted[it].key }) { i ->
+                        val (pkg, choice) = sorted[i]
+                        AppChoiceRow(pkg, choice) { store.set(pkg, it) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+    )
+}
+
+@Composable
+private fun AppChoiceRow(pkg: String, choice: AppChoice, onChange: (AppChoice) -> Unit) {
+    val context = LocalContext.current
+    val icon = remember(pkg) {
+        runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+    }
+    Column {
+        Row(
+            Modifier.fillMaxWidth().toggleable(choice.send, role = Role.Switch) { onChange(choice.copy(send = it)) }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                androidx.compose.foundation.Image(icon, contentDescription = null, modifier = Modifier.size(32.dp))
+            } else {
+                Spacer(Modifier.size(32.dp))
+            }
+            Text(choice.label, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+            Switch(choice.send, onCheckedChange = null)
+        }
+        if (choice.send) {
+            AppOption("Esconder o conteúdo", choice.hide) { onChange(choice.copy(hide = it)) }
+            AppOption("Fechar no computador fecha no celular", choice.interactive) { onChange(choice.copy(interactive = it)) }
+            AppOption("Aparecer no Não perturbe", choice.urgent) { onChange(choice.copy(urgent = it)) }
+        }
+    }
+}
+
+@Composable
+private fun AppOption(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = onChange)
+            .padding(start = 44.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        Checkbox(checked, onCheckedChange = null)
+    }
 }
 
 @Composable

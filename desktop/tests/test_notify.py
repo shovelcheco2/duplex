@@ -1,3 +1,4 @@
+import asyncio
 import dataclasses
 import time
 
@@ -167,3 +168,84 @@ def test_battery_alert_replaces_and_then_withdraws_its_notification(monkeypatch)
     ]
     assert calls == [("CloseNotification", (7,))]
     notifier.close()
+
+
+class MirrorSetup:
+    def __init__(self, monkeypatch):
+        from duplex_service import hub
+
+        self.hub_module = hub
+        self.closed = []
+        self.shown = []
+        self.dismissed = []
+        setup = self
+
+        class Connection(FakeConnection):
+            def call(self, _name, _path, _iface, method, params, *_args):
+                setup.closed.append(params.unpack()[0])
+
+        class Hub(FakeHub):
+            async def dismiss_notification(self, device_id, key):
+                setup.dismissed.append((device_id, key))
+
+        self.notifier = notify.Notifier(Hub(), Connection())
+        self.next_id = 40
+
+        def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False):
+            self.shown.append((summary, body, replaces, urgent))
+            on_shown(replaces or self.allocate())
+
+        monkeypatch.setattr(self.notifier, "_show", show)
+
+    def allocate(self):
+        self.next_id += 1
+        return self.next_id
+
+    def post(self, key, title="Maria", text="oi", urgent=False, dismissable=True):
+        item = self.hub_module.MirroredNotification("dev", key, "WhatsApp", title, text, urgent, dismissable)
+        self.notifier._on_event("notification-posted", item)
+
+    def user_closes(self, notification_id, reason=notify.CLOSED_BY_USER):
+        self.notifier._on_closed(None, None, None, None, None, GLib.Variant("(uu)", (notification_id, reason)))
+
+
+
+
+def test_mirrored_notification_updates_in_place_and_hides_content(monkeypatch):
+    setup = MirrorSetup(monkeypatch)
+    setup.post("k1")
+    setup.post("k1", text="oi de novo", urgent=True)
+    setup.post("k2", title=None, text=None)
+    assert setup.shown == [
+        ("WhatsApp: Maria", "oi", 0, False),
+        ("WhatsApp: Maria", "oi de novo", 41, True),
+        ("WhatsApp", "Nova notificação", 0, False),
+    ]
+
+
+def test_removed_on_phone_closes_without_echo(monkeypatch):
+    setup = MirrorSetup(monkeypatch)
+    setup.post("k1")
+    setup.notifier._on_event("notification-removed", ("dev", "k1"))
+    assert setup.closed == [41]
+
+    async def closed_by_us():
+        setup.user_closes(41, reason=3)
+        await asyncio.sleep(0)
+
+    asyncio.run(closed_by_us())
+    assert setup.dismissed == []
+
+
+def test_user_closing_dismisses_on_phone_only_when_interactive(monkeypatch):
+    setup = MirrorSetup(monkeypatch)
+    setup.post("k1")
+    setup.post("k2", dismissable=False)
+
+    async def close_both():
+        setup.user_closes(41)
+        setup.user_closes(42)
+        await asyncio.sleep(0)
+
+    asyncio.run(close_both())
+    assert setup.dismissed == [("dev", "k1")]

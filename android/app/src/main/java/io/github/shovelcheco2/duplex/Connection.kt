@@ -1,17 +1,17 @@
 package io.github.shovelcheco2.duplex
 
 import android.app.Application
-import android.content.IntentFilter
-import android.content.Intent
 import android.content.BroadcastReceiver
-import android.net.ConnectivityManager
-import android.net.Network
-import android.os.PowerManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 class DuplexApplication : Application() {
     val connection by lazy { Connection(this) }
@@ -88,6 +89,18 @@ class Connection(private val app: Application) {
 
     private val _batteryAlerts = MutableStateFlow(prefs.getBoolean(BATTERY_ALERTS, false))
     val batteryAlerts: StateFlow<Boolean> = _batteryAlerts.asStateFlow()
+
+    val notificationApps = NotificationApps(app)
+
+    private val _mirrorNotifications = MutableStateFlow(prefs.getBoolean(MIRROR_NOTIFICATIONS, false))
+    val mirrorNotifications: StateFlow<Boolean> = _mirrorNotifications.asStateFlow()
+
+    fun setMirrorNotifications(enabled: Boolean) {
+        prefs.edit().putBoolean(MIRROR_NOTIFICATIONS, enabled).apply()
+        _mirrorNotifications.value = enabled
+    }
+
+    fun sendNotification(type: String, payload: JSONObject) = phone.value?.sendNotification(type, payload) ?: false
 
     private val _batteryUrgent = MutableStateFlow(prefs.getBoolean(BATTERY_URGENT, true))
     val batteryUrgent: StateFlow<Boolean> = _batteryUrgent.asStateFlow()
@@ -343,6 +356,9 @@ class Connection(private val app: Application) {
             }
             is PhoneEvent.FileOffered -> notifications.offered(serverName.orEmpty(), event.item)
             is PhoneEvent.FileReceived -> notifications.fileReceived(serverName.orEmpty(), event.item)
+            is PhoneEvent.NotificationDismissed -> MirrorService.instance?.let { service ->
+                service.mainExecutor.execute { service.dismiss(event.key) }
+            }
         }
     }
 
@@ -352,6 +368,7 @@ class Connection(private val app: Application) {
         private const val OPEN_ON_COMPUTER = "open_on_computer"
         private const val BATTERY_ALERTS = "battery_alerts"
         private const val BATTERY_URGENT = "battery_urgent"
+        private const val MIRROR_NOTIFICATIONS = "mirror_notifications"
         private const val BACKGROUND_TIP_DISMISSED = "background_tip_dismissed"
         private const val ONLINE_TIMEOUT_MS = 8_000L
     }

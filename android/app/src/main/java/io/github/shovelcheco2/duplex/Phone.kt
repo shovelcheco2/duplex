@@ -81,6 +81,7 @@ sealed interface PhoneEvent {
     data class Received(val activity: Activity) : PhoneEvent
     data class FileOffered(val item: TransferItem) : PhoneEvent
     data class FileReceived(val item: TransferItem) : PhoneEvent
+    data class NotificationDismissed(val key: String) : PhoneEvent
 }
 
 /** Something the phone can send: read twice, once to hash and once to upload. */
@@ -134,6 +135,7 @@ class Phone(
     @Volatile private var moved = false
     @Volatile private var serverOpens = false
     @Volatile private var serverAlerts = false
+    @Volatile private var serverNotifications = false
     @Volatile private var serverHistory = false
 
     private val http = base.newBuilder()
@@ -297,6 +299,7 @@ class Phone(
                 serverOpens = (0 until caps.length()).any { caps.get(it) == "open" }
                 serverHistory = (0 until caps.length()).any { caps.get(it) == "history" }
                 serverAlerts = (0 until caps.length()).any { caps.get(it) == "battery_alert" }
+                serverNotifications = (0 until caps.length()).any { caps.get(it) == "notifications" }
                 if (moved) {
                     moved = false
                     onMoved(address)
@@ -312,6 +315,7 @@ class Phone(
                 }
             }
             "ping" -> ws.send(Protocol.build("pong", JSONObject().put("re", msg.id)))
+            "notification.removed" -> _events.tryEmit(PhoneEvent.NotificationDismissed(msg.payload.getString("key")))
             "ack" -> acknowledged(msg.payload.getString("re"))
             "history.delete" -> {
                 val ids = msg.payload.getJSONArray("ids")
@@ -396,6 +400,10 @@ class Phone(
         }
         if (_link.value != Link.Online || !send(raw)) throw DuplexException("O computador não está conectado")
     }
+
+    /** Mirrored notifications are live only: nothing is queued for a desktop that is not connected. */
+    fun sendNotification(type: String, payload: JSONObject): Boolean =
+        _link.value == Link.Online && serverNotifications && send(Protocol.build(type, payload))
 
     suspend fun sendText(text: String) = offer("text", text, JSONObject().put("text", text))
 

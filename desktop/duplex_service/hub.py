@@ -31,6 +31,17 @@ class BatteryAlert:
 
 
 @dataclass(frozen=True)
+class MirroredNotification:
+    device_id: str
+    key: str
+    app: str
+    title: str | None
+    text: str | None
+    urgent: bool
+    dismissable: bool
+
+
+@dataclass(frozen=True)
 class DeviceView:
     device: Device
     connected: bool
@@ -243,6 +254,13 @@ class Hub:
                     if msg.payload.get("open"):
                         self.emit("open-link", content)
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
+            case "notification.posted":
+                p = msg.payload
+                self.emit("notification-posted", MirroredNotification(
+                    device.id, p["key"], p["app"], p.get("title"), p.get("text"), p["urgent"], "dismiss" in p["actions"],
+                ))
+            case "notification.removed":
+                self.emit("notification-removed", (device.id, msg.payload["key"]))
             case "clipboard.set":
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
                 log.info("área de transferência recebida de %r", device.name)
@@ -264,6 +282,10 @@ class Hub:
         item = self.store.mark_delivered(device_id, message_id)
         if item is not None:
             self.emit("activity-changed", item)
+
+    async def dismiss_notification(self, device_id: str, key: str) -> None:
+        if "notifications" in self._capabilities.get(device_id, ()):
+            await self._deliver(device_id, protocol.build("notification.removed", {"key": key}))
 
     async def send_text(self, device_id: str, text: str) -> Activity:
         return await self._offer(device_id, "text", text, {"text": text})

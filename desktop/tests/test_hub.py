@@ -7,7 +7,7 @@ from helpers import connected, paired, receive, run, running
 from yarl import URL
 
 from duplex_service import protocol
-from duplex_service.hub import WS_CLOSE_REPLACED, WS_CLOSE_REVOKED, BatteryAlert
+from duplex_service.hub import WS_CLOSE_REPLACED, WS_CLOSE_REVOKED, BatteryAlert, MirroredNotification
 from duplex_service.store import DeviceStore
 
 
@@ -75,6 +75,33 @@ def test_battery_alert_is_announced_only_when_it_changes(tmp_path):
                 BatteryAlert(cred.device_id, "full", 100),
                 BatteryAlert(cred.device_id, "full", 100, urgent=True),
             ]
+
+    run(scenario())
+
+
+def test_notifications_are_relayed_and_dismissed_back(tmp_path):
+    key = "3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b"
+
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            events = Events(server.hub)
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": ["notifications"]}))
+                assert (await receive(ws)).type == "hello"
+                await ws.send_str(protocol.build("notification.posted", {
+                    "key": key, "app": "WhatsApp", "title": "Maria", "urgent": False, "actions": ["dismiss", "reply"],
+                }))
+                await ws.send_str(protocol.build("notification.removed", {"key": key}))
+                await ws.send_str(protocol.build("ping", {}))
+                await receive(ws)
+                await server.hub.dismiss_notification(cred.device_id, key)
+                sent = await receive(ws)
+                assert (sent.type, sent.payload) == ("notification.removed", {"key": key})
+            assert events.of("notification-posted") == [
+                MirroredNotification(cred.device_id, key, "WhatsApp", "Maria", None, False, True),
+            ]
+            assert events.of("notification-removed") == [(cred.device_id, key)]
 
     run(scenario())
 

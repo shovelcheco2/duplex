@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from collections.abc import Callable
@@ -5,7 +6,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
-from .hub import BatteryAlert, Hub, is_media
+from .hub import BatteryAlert, Hub, MirroredNotification, is_media
 from .store import Activity, Transfer
 
 log = logging.getLogger("duplex")
@@ -13,6 +14,7 @@ log = logging.getLogger("duplex")
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
 APP_NAME = "Duplex"
+CLOSED_BY_USER = 2
 ICON = "io.github.shovelcheco2.Duplex"
 PREVIEW = 120
 # Files of one share arrive one after another; they become a single notification.
@@ -66,6 +68,9 @@ class Notifier:
         self._batches: dict[str, list[Transfer]] = {}
         self._timers: dict[str, int] = {}
         self._battery: dict[str, int] = {}
+        # Mirrored phone notifications: (device, key) -> shown id, or None while Notify is in flight.
+        self._mirrored: dict[tuple[str, str], int | None] = {}
+        self._dismissable: dict[int, tuple[str, str]] = {}
         self._subscriptions = [
             connection.signal_subscribe(
                 NAME, NAME, signal, PATH, None, Gio.DBusSignalFlags.NONE, handler
@@ -93,6 +98,10 @@ class Notifier:
                 self._show(f"Link de {source}", data.content, {"open": ("Abrir", data.content)})
             else:
                 self._show(f"Texto de {source}", _preview(data.content), {})
+        elif event == "notification-posted" and isinstance(data, MirroredNotification):
+            self._mirror(data)
+        elif event == "notification-removed" and isinstance(data, tuple):
+            self._unmirror(data)
         elif event == "battery-alert" and isinstance(data, BatteryAlert):
             self._battery_alert(data)
         elif event == "open-link" and isinstance(data, str):
@@ -157,13 +166,42 @@ class Notifier:
             image=uri if item.mime.startswith("image/") else None,
         )
 
+    def _mirror(self, data: MirroredNotification) -> None:
+        ref = (data.device_id, data.key)
+        summary = f"{data.app}: {data.title}" if data.title else data.app
+        body = data.text or ("" if data.title else "Nova notificação")
+        replaces = self._mirrored.get(ref) or 0
+        self._mirrored[ref] = replaces or None
+
+        def shown(notification_id: int) -> None:
+            if ref not in self._mirrored:
+                self._close(notification_id)
+                return
+            self._mirrored[ref] = notification_id
+            if data.dismissable:
+                self._dismissable[notification_id] = ref
+            else:
+                self._dismissable.pop(notification_id, None)
+
+        self._show(summary, body, {}, replaces=replaces, on_shown=shown, urgent=data.urgent)
+
+    def _unmirror(self, ref: tuple[str, str]) -> None:
+        notification_id = self._mirrored.pop(ref, None)
+        if notification_id is not None:
+            # Forget it first, so the close it causes is not sent back to the phone as a dismissal.
+            self._dismissable.pop(notification_id, None)
+            self._close(notification_id)
+
+    def _close(self, notification_id: int) -> None:
+        self.connection.call(NAME, PATH, NAME, "CloseNotification", GLib.Variant("(u)", (notification_id,)),
+                             None, Gio.DBusCallFlags.NONE, 5000, None, None)
+
     def _battery_alert(self, data: BatteryAlert) -> None:
         name = self._device_name(data.device_id)
         if data.alert is None:
             notification_id = self._battery.pop(data.device_id, None)
             if notification_id is not None:
-                self.connection.call(NAME, PATH, NAME, "CloseNotification", GLib.Variant("(u)", (notification_id,)),
-                                     None, Gio.DBusCallFlags.NONE, 5000, None, None)
+                self._close(notification_id)
             return
         if data.alert == "low":
             summary, body = f"Bateria baixa no {name}", f"{data.battery}%. Conecte o carregador."
@@ -217,8 +255,12 @@ class Notifier:
             self._launch(target)
 
     def _on_closed(self, _conn, _sender, _path, _iface, _signal, params) -> None:
-        notification_id = params.unpack()[0]
+        notification_id, reason = params.unpack()
         self._actions.pop(notification_id, None)
+        self._mirrored = {ref: shown for ref, shown in self._mirrored.items() if shown != notification_id}
+        ref = self._dismissable.pop(notification_id, None)
+        if ref is not None and reason == CLOSED_BY_USER:
+            asyncio.ensure_future(self.hub.dismiss_notification(*ref))
         self._battery = {device: shown for device, shown in self._battery.items() if shown != notification_id}
 
     def _launch(self, target: str) -> None:

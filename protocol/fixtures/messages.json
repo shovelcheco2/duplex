@@ -1247,6 +1247,70 @@
           "00000000-0000-4000-8000-0000000003e8"
         ]
       }
+    },
+    {
+      "v": 1,
+      "type": "notification.posted",
+      "id": "5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "payload": {
+        "key": "3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b",
+        "app": "WhatsApp",
+        "title": "Maria",
+        "text": "Chego às 19h.\nLeva o carregador?",
+        "urgent": false,
+        "actions": [
+          "dismiss"
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "type": "notification.posted",
+      "id": "5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "payload": {
+        "key": "3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b",
+        "app": "Banco",
+        "urgent": true,
+        "actions": []
+      }
+    },
+    {
+      "v": 1,
+      "type": "notification.posted",
+      "id": "5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "payload": {
+        "key": "3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b",
+        "app": "Mensagens",
+        "title": "Ana",
+        "text": "oi",
+        "urgent": false,
+        "actions": [
+          "dismiss",
+          "reply"
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "type": "notification.removed",
+      "id": "5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "payload": {
+        "key": "3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b"
+      }
+    },
+    {
+      "v": 1,
+      "type": "notification.posted",
+      "id": "5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "payload": {
+        "key": "3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b",
+        "app": "Família 👨‍👩‍👧",
+        "title": "Mãe 👩‍🍳",
+        "urgent": false,
+        "actions": [
+          "dismiss"
+        ]
+      }
     }
   ],
   "invalid": [
@@ -1528,6 +1592,66 @@
     },
     {
       "raw": "{\"v\": 1, \"type\": \"device.status\", \"id\": \"0b5d8e3a-1f2c-4a6b-8c9d-0e1f2a3b4c5d\", \"payload\": {\"battery\": 15, \"charging\": false, \"alert\": \"low\", \"urgent\": null}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"nao-uuid\", \"app\": \"X\", \"urgent\": false, \"actions\": []}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"\", \"urgent\": false, \"actions\": []}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"urgent\": false, \"actions\": []}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"title\": \"linha\\nquebrada\", \"urgent\": false, \"actions\": []}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"title\": \"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT\", \"urgent\": false, \"actions\": []}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"text\": \"ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\", \"urgent\": false, \"actions\": []}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"text\": \"\", \"urgent\": false, \"actions\": []}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"urgent\": \"sim\", \"actions\": []}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"urgent\": false, \"actions\": [\"dismiss\", \"dismiss\"]}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"urgent\": false, \"actions\": \"dismiss\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"urgent\": false}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"urgent\": false, \"actions\": [], \"icon\": \"x\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.removed\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.removed\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"title\": \"a\\u2028b\", \"urgent\": false, \"actions\": []}}",
       "error": "bad_payload"
     }
   ]

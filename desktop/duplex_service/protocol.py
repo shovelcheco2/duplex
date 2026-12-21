@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -7,7 +8,7 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert")
+CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert", "notifications")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
@@ -172,6 +173,33 @@ def _check_hello(payload: dict) -> bool:
     )
 
 
+# Looser than valid_name: app names and titles carry emoji joined by format characters.
+def _line(value: object, limit: int) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= limit
+        and _utf8_length(value) is not None
+        and not any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in value)
+    )
+
+
+def _check_notification(payload: dict) -> bool:
+    actions = payload.get("actions")
+    text = payload.get("text", "-")
+    return (
+        payload.keys() - {"title", "text"} == {"key", "app", "urgent", "actions"}
+        and is_uuid(payload["key"])
+        and _line(payload["app"], 100)
+        and ("title" not in payload or _line(payload["title"], 200))
+        and isinstance(text, str) and 0 < len(text) <= 2000 and _utf8_length(text) is not None
+        and type(payload["urgent"]) is bool
+        and isinstance(actions, list)
+        and len(actions) <= 8
+        and all(isinstance(a, str) and 0 < len(a) <= 32 for a in actions)
+        and len(set(actions)) == len(actions)
+    )
+
+
 def _check_reply(payload: dict) -> bool:
     return payload.keys() == {"re"} and is_uuid(payload["re"])
 
@@ -201,6 +229,8 @@ _PAYLOAD_CHECKS = {
     "transfer.reject": _check_reject,
     "transfer.cancel": _check_transfer_ref,
     "transfer.result": _check_result,
+    "notification.posted": _check_notification,
+    "notification.removed": lambda p: p.keys() == {"key"} and is_uuid(p["key"]),
 }
 
 
