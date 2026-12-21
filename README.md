@@ -16,6 +16,7 @@ O envio acontece pelos menus que você já usa: Compartilhar no Android, clique 
 - Fotos e vídeos em Imagens/Duplex, nos dois lados, aceitos sem perguntar
 - O que o computador mandar com a tela do celular apagada chega quando ela acender
 - Bateria do celular na janela do computador
+- Aviso no computador quando a bateria do celular fica baixa ou termina de carregar
 - Histórico guardado nos dois lados; apagar um item de um lado apaga do outro
 - Opcional: links e arquivos mandados do celular abrem sozinhos no computador
 - Opcional: bloco nas configurações rápidas do Android que mostra a conexão e reconecta com um toque
@@ -88,6 +89,10 @@ Desligado por padrão. Ligue em **Ajustes → Abrir no computador o que eu envia
 ### Bloco de conexão
 
 Também desligado por padrão. Em **Ajustes → Bloco nas configurações rápidas**, o Android pergunta se pode adicionar o bloco **Duplex** ao painel. Ele fica aceso com o celular conectado e apagado sem conexão; tocar nele reconecta, inclusive depois que a economia de bateria fechou o app. Desligar a opção tira o bloco do painel. Se o sistema fechar o Duplex com frequência, abra **⋮ → Funcionar em segundo plano**: ali estão os atalhos para tirar a restrição de bateria e, em celulares Xiaomi, ligar o início automático. Na primeira vez, o app mostra um aviso no topo com o mesmo atalho, que some quando a bateria fica sem restrições ou ao tocar em **Não mostrar mais**.
+
+### Aviso de bateria
+
+Desligado por padrão. Com **Ajustes → Avisar no computador sobre a bateria**, o computador avisa quando o Android considera a bateria do celular baixa (e ele não está carregando) e quando a carga termina na tomada. O aviso some quando deixa de valer. **Avisos de bateria no Não perturbe**, ligada por padrão, faz o aviso aparecer mesmo com o Não perturbe do GNOME ligado.
 
 ### Janela e app
 
