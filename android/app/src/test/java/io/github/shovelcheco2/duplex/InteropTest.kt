@@ -223,6 +223,23 @@ class InteropTest {
             until("exclusão feita fora da rede chega ao computador") { offline.id !in cli("transfers") }
 
             phone.stop()
+            until("celular desconectado antes da notificação") { phone.link.value == Link.Offline }
+            val bus = ProcessBuilder("dbus-monitor", "--session", "interface='org.freedesktop.Notifications',member='Notify'")
+                .redirectErrorStream(true).start()
+            try {
+                val shown = StringBuffer()
+                scope.launch { runCatching { bus.inputStream.bufferedReader().forEachLine { shown.appendLine(it) } } }
+                until("monitor do barramento") { shown.contains("NameAcquired") || shown.contains("NameLost") }
+                val notice = JSONObject().put("key", java.util.UUID.randomUUID().toString()).put("app", "Conversa")
+                    .put("title", "Chegou desconectado").put("urgent", false).put("actions", org.json.JSONArray())
+                assertEquals(false, phone.sendNotification("notification.posted", notice))
+                phone.start()
+                until("notificação chega ao conectar") { shown.contains("Chegou desconectado") }
+            } finally {
+                bus.destroy()
+            }
+
+            phone.stop()
             until("celular desconectado antes de entrar pelo grupo") { phone.link.value == Link.Offline }
             val joined = joinTheGroup(cred, phone.serverGroup!!)
             val rejoined = Phone(joined, "Teste JVM", DirSink(received), scope)

@@ -221,6 +221,7 @@ class Phone(
     private val jobs = HashMap<String, Job>()
     private val expectedHashes = HashMap<String, String>()
     private var lastStatus: Status? = null
+    private val held = HeldNotifications(clock)
     @Volatile private var failures = 0
     private val wake = Channel<Unit>(Channel.CONFLATED)
     // One consumer keeps messages in arrival order; OkHttp calls back on its own thread.
@@ -359,7 +360,11 @@ class Phone(
                     moved = false
                     onMoved(address)
                 }
-                _link.value = Link.Online
+                synchronized(held) {
+                    _link.value = Link.Online
+                    val waiting = held.drain()
+                    if (serverNotifications) waiting.forEach { ws.send(it) }
+                }
                 lastStatus?.let { ws.send(statusMessage(it)) }
                 outbox.values.forEach { ws.send(it) }
                 sendDeletes(ws)
@@ -480,12 +485,21 @@ class Phone(
         if (_link.value != Link.Online || !send(raw)) throw DuplexException("O computador não está conectado")
     }
 
-    /** Mirrored notifications are live only: nothing is queued for a desktop that is not connected. */
     fun sendGroup(payload: JSONObject): Boolean =
         _link.value == Link.Online && serverGroups && send(Protocol.build("group.sync", payload))
 
-    fun sendNotification(type: String, payload: JSONObject): Boolean =
-        _link.value == Link.Online && serverNotifications && send(Protocol.build(type, payload))
+    /** True if it went out now; while the link is down it waits a little for the next hello. */
+    fun sendNotification(type: String, payload: JSONObject): Boolean {
+        val raw = Protocol.build(type, payload)
+        return synchronized(held) {
+            if (_link.value == Link.Online) {
+                serverNotifications && send(raw)
+            } else {
+                held.hold(payload.getString("key"), raw)
+                false
+            }
+        }
+    }
 
     suspend fun sendText(text: String) = offer("text", text, JSONObject().put("text", text))
 

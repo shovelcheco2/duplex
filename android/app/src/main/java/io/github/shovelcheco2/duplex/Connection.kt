@@ -16,7 +16,9 @@ import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -204,7 +206,7 @@ class Connection(private val app: Application) {
         scope.launch {
             moving.collect { refresh() }
         }
-        // Connected only while the screen is on: what the computer sends meanwhile waits there,
+        // With the screen off, only a mirrored notification connects, and briefly: what the computer sends meanwhile waits there,
         // and the phone sleeps without holding a connection or needing a battery exemption.
         app.registerReceiver(
             object : BroadcastReceiver() {
@@ -266,14 +268,38 @@ class Connection(private val app: Application) {
         selectedId.value = deviceId
     }
 
-    /** Connected while the screen is open, while "keep connected" is on, or while a file is going out. */
+    private val wakeLock = app.getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "duplex:notification")
+        .apply { setReferenceCounted(false) }
+    private var waking: Job? = null
+
+    /**
+     * Connects with the screen off so a notification reaches the computer, and stays a little for
+     * the answer. Gives up early when no computer is around, or every notification would cost a minute awake.
+     */
+    fun wakeForNotification() {
+        if (!_keepConnected.value || peers.value.isEmpty()) return
+        wakeLock.acquire(WAKE_CONNECT_MS + WAKE_STAY_MS + 5_000)
+        waking?.cancel()
+        waking = scope.launch {
+            val reached = withTimeoutOrNull(WAKE_CONNECT_MS) { links.first { Link.Online in it.values } }
+            if (reached != null) delay(WAKE_STAY_MS)
+            waking = null
+            refresh()
+            if (wakeLock.isHeld) wakeLock.release()
+        }
+        refresh()
+        reconnectIfDown()
+    }
+
+    /** "Keep connected" holds the link while the screen is on or a notification is being delivered. */
     private var screenOn = app.getSystemService(PowerManager::class.java).isInteractive
 
     private fun refresh() {
         val list = peers.value
         val busy = moving.value
         val background = list.isNotEmpty() && (_keepConnected.value || busy)
-        if (list.isNotEmpty() && (visible > 0 || busy || (_keepConnected.value && screenOn))) {
+        if (list.isNotEmpty() && (visible > 0 || busy || (_keepConnected.value && (screenOn || waking != null)))) {
             battery.start()
             list.forEach { it.phone.start() }
         } else {
@@ -603,6 +629,8 @@ class Connection(private val app: Application) {
         private const val BACKGROUND_TIP_DISMISSED = "background_tip_dismissed"
         private const val SELECTED = "selected_computer"
         private const val ONLINE_TIMEOUT_MS = 8_000L
+        private const val WAKE_CONNECT_MS = 15_000L
+        private const val WAKE_STAY_MS = 60_000L
     }
 }
 

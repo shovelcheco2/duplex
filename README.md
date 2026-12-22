@@ -64,7 +64,7 @@ Detalhes em [docs/compatibility.md](docs/compatibility.md).
 ### Limitações
 
 - Redes que isolam os aparelhos entre si (comuns em hotel, hospital, faculdade e Wi-Fi de visitante) não deixam os dois se verem. Nesse caso, ligue o roteador do celular e conecte o computador nele.
-- O celular fica conectado só com a tela acesa, para poupar bateria. O que chegar com a tela apagada espera no computador: a área de transferência por 10 minutos, arquivos, textos e links por 24 horas. Com o app fechado, o Android exige um aviso fixo de "Ficar conectado", que pode ser ocultado nas configurações de notificação.
+- O celular fica conectado só com a tela acesa, para poupar bateria. A exceção são as [notificações](#notificações-no-computador). O que chegar com a tela apagada espera no computador: a área de transferência por 10 minutos, arquivos, textos e links por 24 horas. Com o app fechado, o Android exige um aviso fixo de "Ficar conectado", que pode ser ocultado nas configurações de notificação.
 - O Android não deixa nenhum app ler o que você copia em segundo plano. Do celular para o computador, use o bloco **Enviar copiado** das configurações rápidas, o botão **Copiado** no app ou Compartilhar → Duplex.
 - Conteúdo que gerenciadores de senha marcam como senha não sai do computador.
 - Fora da rede local, só pelo Tailscale: com ele ligado nos aparelhos, o Duplex usa o endereço do Tailscale quando não acha o outro na rede.
@@ -119,6 +119,8 @@ Desligado por padrão. Ligar **Ajustes → Notificações no computador** abre a
 | Esconder o conteúdo | O computador mostra só "Nova notificação" e o ícone do app, sem título, texto ou foto |
 | Fechar e responder pelo computador | Fechar no computador fecha no celular, e o botão **Responder** aparece nos apps que aceitam resposta. Desligada, a notificação no computador é só para ver |
 | Aparecer no Não perturbe | Com o Não perturbe do GNOME ligado, a notificação aparece no topo por alguns segundos e depois fica na lista |
+
+Com a tela do celular apagada, uma notificação dos apps escolhidos conecta o celular por cerca de um minuto, o bastante para ela chegar e você responder. Depois disso, a resposta só vai com a tela acesa. Precisa de **Ficar conectado** ligado; se o computador estiver fora do alcance, a notificação não é mandada mais tarde.
 
 **Responder** abre uma janela pequena com a mensagem: Enter envia, Shift+Enter quebra a linha e Esc cancela. A resposta vai pelo próprio campo de resposta da notificação no celular, e a janela só fecha quando o celular confirma; se não der, ela avisa o motivo e mantém o texto.
 

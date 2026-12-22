@@ -44,6 +44,23 @@ class MirrorTest {
     }
 
     @Test
+    fun heldNotificationsKeepTheLastWordAndExpire() {
+        var now = 0L
+        val held = HeldNotifications { now }
+        held.hold("a", "a1")
+        held.hold("b", "b1")
+        now = 10_000
+        held.hold("a", "a2")
+        assertEquals(listOf("b1", "a2"), held.drain())
+        assertEquals(emptyList<String>(), held.drain())
+        held.hold("c", "c1")
+        now += HeldNotifications.HOLD_MS - 1
+        held.hold("d", "d1")
+        now += 2
+        assertEquals(listOf("d1"), held.drain())
+    }
+
+    @Test
     fun textIsFittedToWhatTheDesktopAccepts() {
         val item = mirror(title = "Ana\nSilva\u2028 👩\u200d🍳 ", text = "😀".repeat(2001))!!
         assertEquals("Ana Silva  👩\u200d🍳", item.title)

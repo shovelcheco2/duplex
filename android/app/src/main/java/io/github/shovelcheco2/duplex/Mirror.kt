@@ -71,6 +71,33 @@ fun mirrored(
     )
 }
 
+/** The last word on each notification while the computer is not connected yet; too old, it is not worth showing. */
+class HeldNotifications(private val clock: () -> Long) {
+    private class Held(val raw: String, val at: Long)
+
+    private val held = LinkedHashMap<String, Held>()
+
+    fun hold(key: String, raw: String) {
+        prune()
+        held.remove(key)
+        held[key] = Held(raw, clock())
+    }
+
+    fun drain(): List<String> {
+        prune()
+        return held.values.map { it.raw }.also { held.clear() }
+    }
+
+    private fun prune() {
+        val now = clock()
+        held.values.removeAll { now - it.at !in 0..HOLD_MS }
+    }
+
+    companion object {
+        const val HOLD_MS = 60_000L
+    }
+}
+
 class NotificationApps(context: Context) {
     private val prefs = context.getSharedPreferences("notification_apps", Context.MODE_PRIVATE)
     private val _apps = MutableStateFlow(
@@ -166,6 +193,7 @@ class MirrorService : NotificationListenerService() {
         item.title?.let { payload.put("title", it) }
         item.text?.let { payload.put("text", it) }
         val pkg = sbn.packageName
+        connection.wakeForNotification()
         // Drawing the icon may read a content URI; one worker keeps posts and removals in order.
         worker.execute {
             icon(pkg, n, item.picture)?.let { payload.put("icon", it) }
