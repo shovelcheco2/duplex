@@ -1,13 +1,11 @@
 import asyncio
 import logging
 import os
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
-import gi
-
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, Gio, GLib  # noqa: E402
+from gi.repository import Gio, GLib
 
 from .hub import BatteryAlert, Hub, MirroredNotification, is_media
 from .store import Activity, Transfer
@@ -61,26 +59,61 @@ def reveal(uris: list[str]) -> tuple[str, list[str]]:
     return "ShowFolders", sorted({Gio.File.new_for_uri(u).get_parent().get_uri() for u in uris})
 
 
-# A small PNG can declare a huge canvas, so the header is checked before decoding.
+# gdk-pixbuf now decodes in a bwrap sandbox, which cannot start inside this service's own sandbox.
+# Android writes 8-bit RGB or RGBA without interlacing; anything else falls back to the Duplex icon.
 def image_data(png: bytes) -> GLib.Variant | None:
-    if png[12:16] != b"IHDR":
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
         return None
-    width, height = int.from_bytes(png[16:20]), int.from_bytes(png[20:24])
-    if not (0 < width <= MAX_ICON_SIDE and 0 < height <= MAX_ICON_SIDE):
+    pos, header, idat = 8, None, bytearray()
+    while pos + 8 <= len(png):
+        length = int.from_bytes(png[pos:pos + 4])
+        kind, body = png[pos + 4:pos + 8], png[pos + 8:pos + 8 + length]
+        if len(body) != length:
+            return None
+        if kind == b"IHDR":
+            header = body
+        elif kind == b"IDAT":
+            idat += body
+        elif kind == b"IEND":
+            break
+        pos += length + 12
+    if header is None or len(header) != 13:
         return None
-    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+    width, height = int.from_bytes(header[0:4]), int.from_bytes(header[4:8])
+    depth, color, interlace = header[8], header[9], header[12]
+    channels = {2: 3, 6: 4}.get(color)
+    if not (0 < width <= MAX_ICON_SIDE and 0 < height <= MAX_ICON_SIDE) or depth != 8 or not channels or interlace:
+        return None
+    stride = width * channels
+    size = (stride + 1) * height
+    inflater = zlib.decompressobj()
     try:
-        loader.write(png)
-        loader.close()
-    except GLib.Error:
+        raw = inflater.decompress(bytes(idat), size)
+    except zlib.error:
         return None
-    pixbuf = loader.get_pixbuf()
-    if pixbuf is None:
+    if len(raw) != size:
         return None
-    return GLib.Variant("(iiibiiay)", (
-        pixbuf.get_width(), pixbuf.get_height(), pixbuf.get_rowstride(), pixbuf.get_has_alpha(),
-        pixbuf.get_bits_per_sample(), pixbuf.get_n_channels(), pixbuf.read_pixel_bytes().get_data(),
-    ))
+    pixels, previous = bytearray(), bytearray(stride)
+    for y in range(height):
+        kind, row = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if kind > 4:
+            return None
+        for i in range(stride):
+            left = row[i - channels] if i >= channels else 0
+            up, corner = previous[i], previous[i - channels] if i >= channels else 0
+            if kind == 1:
+                row[i] = (row[i] + left) & 0xFF
+            elif kind == 2:
+                row[i] = (row[i] + up) & 0xFF
+            elif kind == 3:
+                row[i] = (row[i] + (left + up) // 2) & 0xFF
+            elif kind == 4:
+                guess = left + up - corner
+                pa, pb, pc = abs(guess - left), abs(guess - up), abs(guess - corner)
+                row[i] = (row[i] + (left if pa <= pb and pa <= pc else up if pb <= pc else corner)) & 0xFF
+        pixels += row
+        previous = row
+    return GLib.Variant("(iiibiiay)", (width, height, stride, channels == 4, 8, channels, bytes(pixels)))
 
 
 def _markup_escape(text: str) -> str:

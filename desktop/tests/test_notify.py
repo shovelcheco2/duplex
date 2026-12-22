@@ -2,6 +2,7 @@ import asyncio
 import base64
 import dataclasses
 import time
+import zlib
 
 import pytest
 from gi.repository import GLib
@@ -255,11 +256,47 @@ def test_user_closing_dismisses_on_phone_only_when_interactive(monkeypatch):
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 
-def test_icon_becomes_image_data_only_when_small_and_valid():
+def encode_png(width, height, channels, pixels, filters):
+    stride = width * channels
+    raw, previous = bytearray(), bytes(stride)
+    for y in range(height):
+        row, kind = pixels[y * stride:(y + 1) * stride], filters[y % len(filters)]
+        out = bytearray()
+        for i, value in enumerate(row):
+            left = row[i - channels] if i >= channels else 0
+            up, corner = previous[i], previous[i - channels] if i >= channels else 0
+            guess = left + up - corner
+            pa, pb, pc = abs(guess - left), abs(guess - up), abs(guess - corner)
+            predictor = [0, left, up, (left + up) // 2,
+                         left if pa <= pb and pa <= pc else up if pb <= pc else corner, 0, 0, 0][kind]
+            out.append((value - predictor) & 0xFF)
+        raw += bytes([kind]) + out
+        previous = row
+
+    def chunk(kind, body):
+        return len(body).to_bytes(4) + kind + body + zlib.crc32(kind + body).to_bytes(4)
+
+    header = width.to_bytes(4) + height.to_bytes(4) + bytes([8, {3: 2, 4: 6}[channels], 0, 0, 0])
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+
+
+@pytest.mark.parametrize("channels", [3, 4])
+def test_icon_decodes_every_png_filter(channels):
+    width, height = 7, 10
+    pixels = bytes((x * 37 + y * 11 + c * 101) % 256 for y in range(height) for x in range(width) for c in range(channels))
+    png = encode_png(width, height, channels, pixels, [0, 1, 2, 3, 4])
+    assert notify.image_data(png).unpack() == (width, height, width * channels, channels == 4, 8, channels, list(pixels))
     assert notify.image_data(PNG).unpack()[:2] == (1, 1)
-    assert notify.image_data(PNG[:16] + (10_000).to_bytes(4) + PNG[20:]) is None
+
+
+def test_icon_is_refused_when_large_truncated_or_unsupported():
+    big = encode_png(300, 1, 4, bytes(1200), [0])
+    assert notify.image_data(big) is None
+    lying = PNG[:16] + (10_000).to_bytes(4) + PNG[20:]
+    assert notify.image_data(lying) is None
     assert notify.image_data(PNG[:40]) is None
     assert notify.image_data(b"\x89PNG\r\n\x1a\n") is None
+    assert notify.image_data(encode_png(2, 2, 4, bytes(16), [7])) is None
 
 
 class NotifyConnection(FakeConnection):
