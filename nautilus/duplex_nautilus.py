@@ -9,7 +9,7 @@ INTERFACE = "io.github.shovelcheco2.Duplex1"
 COMMAND = shutil.which("duplex-service") or os.path.expanduser("~/.local/bin/duplex-service")
 
 
-def _phone_name() -> str | None:
+def _phones() -> list[dict]:
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         reply = bus.call_sync(
@@ -17,11 +17,8 @@ def _phone_name() -> str | None:
             Gio.DBusCallFlags.NO_AUTO_START, 500, None,
         )
     except GLib.Error:
-        return None
-    devices = reply.unpack()[0]
-    if not devices:
-        return None
-    return next((d for d in devices if d["connected"]), devices[0])["name"]
+        return []
+    return reply.unpack()[0]
 
 
 class DuplexMenu(GObject.GObject, Nautilus.MenuProvider):
@@ -29,9 +26,13 @@ class DuplexMenu(GObject.GObject, Nautilus.MenuProvider):
         paths = [f.get_location().get_path() for f in files if not f.is_directory()]
         if not paths or None in paths:
             return []
-        name = _phone_name()
-        if name is None:
-            return []
-        item = Nautilus.MenuItem(name="Duplex::Send", label=f"Enviar para {name}", icon="phone-symbolic")
-        item.connect("activate", lambda _item: Gio.Subprocess.new([COMMAND, "send", *paths], Gio.SubprocessFlags.NONE))
-        return [item]
+        phones = _phones()
+        # Connected phones first, so the likely target is on top.
+        phones.sort(key=lambda d: not d["connected"])
+        items = []
+        for phone in phones:
+            item = Nautilus.MenuItem(name=f"Duplex::Send::{phone['id']}", label=f"Enviar para {phone['name']}", icon="phone-symbolic")
+            item.connect("activate", lambda _item, device_id=phone["id"]: Gio.Subprocess.new(
+                [COMMAND, "send", "--to", device_id, *paths], Gio.SubprocessFlags.NONE))
+            items.append(item)
+        return items

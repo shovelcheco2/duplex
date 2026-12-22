@@ -155,7 +155,12 @@ def _send(args) -> None:
     (devices,) = _call(proxy, "ListDevices")
     if not devices:
         sys.exit("Erro: nenhum celular pareado")
-    target = next((d for d in devices if d["connected"]), devices[0])
+    if args.to:
+        target = next((d for d in devices if args.to in (d["id"], d["name"])), None)
+        if target is None:
+            sys.exit(f"Erro: nenhum celular pareado chamado {args.to}")
+    else:
+        target = next((d for d in devices if d["connected"]), devices[0])
     for path in args.paths:
         _call(proxy, "SendFile", "ss", target["id"], str(Path(path).resolve()), timeout=600_000)
     print(f"Enviando {len(args.paths)} arquivo(s) para {target['name']}.")
@@ -243,6 +248,7 @@ def main() -> None:
         p.set_defaults(run=func)
 
     p = sub.add_parser("send", help="envia arquivos ao celular pareado")
+    p.add_argument("--to", help="id ou nome do celular (padrão: o conectado)")
     p.add_argument("paths", nargs="+")
     p.set_defaults(run=_send)
 

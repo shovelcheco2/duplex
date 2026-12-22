@@ -13,9 +13,15 @@ from duplex_service.store import Transfer
 
 class FakeHub:
     class store:
+        phones: list = []
+
         @staticmethod
-        def get(_device_id):
-            return None
+        def get(device_id):
+            return next((d for d in FakeHub.store.phones if d.id == device_id), None)
+
+        @staticmethod
+        def list():
+            return FakeHub.store.phones
 
     def subscribe(self, _listener):
         pass
@@ -369,3 +375,14 @@ def test_reply_button_opens_the_reply_window_without_dismissing(monkeypatch):
     assert setup.dismissed == []
     setup.post("k2")
     assert setup.actions == {}
+
+
+def test_mirrored_title_names_the_phone_only_with_several(monkeypatch):
+    from types import SimpleNamespace
+
+    setup = MirrorSetup(monkeypatch)
+    setup.post("k1")
+    assert setup.shown[-1][0] == "WhatsApp: Maria"
+    monkeypatch.setattr(FakeHub.store, "phones", [SimpleNamespace(id="dev", name="POCO"), SimpleNamespace(id="b", name="Flip")])
+    setup.post("k2")
+    assert setup.shown[-1][0] == "WhatsApp: Maria · POCO"

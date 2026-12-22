@@ -150,6 +150,17 @@ class Window(Adw.ApplicationWindow):
         self.device_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.content.append(self.device_box)
 
+        # Only shown with more than one phone; otherwise everything goes to the only one.
+        self.target_row = Gtk.Box(spacing=10)
+        self.target_row.append(Gtk.Label(label="ENVIAR PARA", css_classes=["panel-title"]))
+        self.target_names = Gtk.StringList()
+        self.target_picker = Gtk.DropDown(model=self.target_names, css_classes=["console"], hexpand=True)
+        self.target_picker.connect("notify::selected", self._on_target_picked)
+        self.target_row.append(self.target_picker)
+        self.target_row.set_visible(False)
+        self.content.append(self.target_row)
+        self.target_id: str | None = None
+
         send = Gtk.Box(spacing=8, homogeneous=True)
         for icon, label, action in (
             ("document-send-symbolic", "Arquivo", "win.send-file"),
@@ -166,6 +177,7 @@ class Window(Adw.ApplicationWindow):
         self.actions_group = send
         self.content.append(send)
         self.actions_hint = Gtk.Label(label="O celular recebe quando a tela acender.", css_classes=["muted", "caption"], xalign=0)
+        self.actions_hint.set_visible(False)
         self.content.append(self.actions_hint)
 
         log = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["panel"])
@@ -296,8 +308,9 @@ class Window(Adw.ApplicationWindow):
             child = following
         for device in self.devices:
             self.device_box.append(self._device_panel(device))
-        connected = any(d["connected"] for d in self.devices)
-        self.actions_hint.set_visible(not connected)
+        self._render_target()
+        target = self._target_device(quiet=True)
+        self.actions_hint.set_visible(target is not None and not target["connected"])
 
     def _device_panel(self, device: dict) -> Gtk.Widget:
         connected = device["connected"]
@@ -523,11 +536,36 @@ class Window(Adw.ApplicationWindow):
     def _show_in_folder(self, path: str) -> None:
         Gtk.FileLauncher(file=Gio.File.new_for_path(path)).open_containing_folder(self, None, None)
 
-    def _target_device(self) -> dict | None:
+    def _target_device(self, quiet: bool = False) -> dict | None:
         if not self.devices:
-            self.toast("Nenhum celular pareado")
+            if not quiet:
+                self.toast("Nenhum celular pareado")
             return None
-        return next((d for d in self.devices if d["connected"]), self.devices[0])
+        chosen = next((d for d in self.devices if d["id"] == self.target_id), None)
+        return chosen or next((d for d in self.devices if d["connected"]), self.devices[0])
+
+    def _render_target(self) -> None:
+        names = [d["name"] for d in self.devices]
+        self.target_row.set_visible(len(names) > 1)
+        if [self.target_names.get_string(i) for i in range(self.target_names.get_n_items())] != names:
+            self._rendering_target = True
+            self.target_names.splice(0, self.target_names.get_n_items(), names)
+            self._rendering_target = False
+        target = self._target_device(quiet=True)
+        index = self.devices.index(target) if target else Gtk.INVALID_LIST_POSITION
+        if self.target_picker.get_selected() != index:
+            self._rendering_target = True
+            self.target_picker.set_selected(index)
+            self._rendering_target = False
+
+    def _on_target_picked(self, picker, _param) -> None:
+        if getattr(self, "_rendering_target", False):
+            return
+        index = picker.get_selected()
+        if 0 <= index < len(self.devices):
+            self.target_id = self.devices[index]["id"]
+            target = self.devices[index]
+            self.actions_hint.set_visible(not target["connected"])
 
     def _send_file(self) -> None:
         device = self._target_device()

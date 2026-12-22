@@ -236,6 +236,8 @@ class Notifier:
     def _mirror(self, data: MirroredNotification) -> None:
         ref = (data.device_id, data.key)
         summary = f"{data.app}: {data.title}" if data.title else data.app
+        if len(self.hub.store.list()) > 1:
+            summary += f" · {self._device_name(data.device_id)}"
         body = data.text or ("" if data.title else "Nova notificação")
         replaces = self._mirrored.get(ref) or 0
         self._mirrored[ref] = replaces or None
