@@ -1,5 +1,6 @@
 import base64
 import binascii
+import ipaddress
 import json
 import re
 import unicodedata
@@ -22,6 +23,9 @@ RESULT_CODES = frozenset({"bad_hash", "bad_size", "io_error", "cancelled"})
 BATTERY_ALERTS = frozenset({"low", "full"})
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_ID = re.compile(r"[A-Za-z0-9_-]{43}")
+_B64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
+_ADDRESS = re.compile(r"(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):\d{1,5}")
 _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
 
 _ENVELOPE_KEYS = {"v", "type", "id", "payload"}
@@ -166,10 +170,78 @@ def _check_result(payload: dict) -> bool:
     return payload.get("code") in RESULT_CODES
 
 
+def _member_id(value: object) -> bool:
+    return isinstance(value, str) and _ID.fullmatch(value) is not None
+
+
+def _b64(value: object, limit: int) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= limit and _B64.fullmatch(value) is not None
+
+
+def _timestamp(value: object) -> bool:
+    return type(value) is int and 0 <= value < 1 << 53
+
+
+def _address(value: object) -> bool:
+    if not isinstance(value, str) or _ADDRESS.fullmatch(value) is None:
+        return False
+    host, _, port = value.rpartition(":")
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return 0 < int(port) < 65536
+
+
+def _check_member(m: object) -> bool:
+    if not isinstance(m, dict):
+        return False
+    computer = m.get("kind") == "computer"
+    return (
+        m.keys() == {"id", "kind", "key", "by", "at", "sig"} | ({"pin"} if computer else set())
+        and m["kind"] in ("phone", "computer")
+        and _member_id(m["id"]) and _member_id(m["by"]) and (not computer or _member_id(m["pin"]))
+        and _b64(m["key"], 256) and _b64(m["sig"], 128) and _timestamp(m["at"])
+    )
+
+
+def _check_profile(p: object) -> bool:
+    return (
+        isinstance(p, dict)
+        and p.keys() == {"id", "name", "addresses", "at", "sig"}
+        and _member_id(p["id"]) and valid_name(p["name"]) and _timestamp(p["at"]) and _b64(p["sig"], 128)
+        and isinstance(p["addresses"], list) and len(p["addresses"]) <= 4
+        and len(set(p["addresses"])) == len(p["addresses"]) and all(_address(a) for a in p["addresses"])
+    )
+
+
+def _check_removal(r: object) -> bool:
+    return (
+        isinstance(r, dict) and r.keys() == {"id", "by", "at", "sig"}
+        and _member_id(r["id"]) and _member_id(r["by"]) and _timestamp(r["at"]) and _b64(r["sig"], 128)
+    )
+
+
+def check_group_sync(payload: object) -> bool:
+    return (
+        isinstance(payload, dict)
+        and payload.keys() == {"group", "members", "profiles", "removals"}
+        and _member_id(payload["group"])
+        and isinstance(payload["members"], list) and len(payload["members"]) <= 32
+        and isinstance(payload["profiles"], list) and len(payload["profiles"]) <= 32
+        and isinstance(payload["removals"], list) and len(payload["removals"]) <= 64
+        and all(_check_member(m) for m in payload["members"])
+        and all(_check_profile(p) for p in payload["profiles"])
+        and all(_check_removal(r) for r in payload["removals"])
+    )
+
+
 def _check_hello(payload: dict) -> bool:
     caps = payload.get("capabilities")
     return (
-        payload.keys() == {"name", "capabilities"}
+        payload.keys() - {"key", "group"} == {"name", "capabilities"}
+        and ("key" not in payload or _b64(payload["key"], 256))
+        and ("group" not in payload or _member_id(payload["group"]))
         and valid_name(payload["name"])
         and isinstance(caps, list)
         and len(caps) <= 32
@@ -248,6 +320,7 @@ _PAYLOAD_CHECKS = {
     "transfer.result": _check_result,
     "notification.posted": _check_notification,
     "notification.removed": lambda p: p.keys() == {"key"} and is_uuid(p["key"]),
+    "group.sync": check_group_sync,
     "notification.reply": lambda p: p.keys() == {"key", "text"} and is_uuid(p["key"]) and _body(p["text"], 2000),
 }
 

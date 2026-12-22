@@ -1,0 +1,118 @@
+{
+  "description": "Grupo assinado de verdade: A fundou, admitiu o celular P e o celular Q; P admitiu o computador B; B removeu Q. forged, by_removed e bad_sig não podem ser aceitos.",
+  "state": {
+    "group": "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+    "members": [
+      {
+        "id": "6EoazCCCwfgIzd4094ROYxfa7BKwdEvDJJmjhHrnukU",
+        "kind": "computer",
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELcY+yVAb9RfnUzplppLvP359nNGA5EfbZghMx/8PoyvV79vx3xr8trxovQ3qlDSUUpB0Io1Wa7cNZhPKXZMCbw==",
+        "pin": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+        "by": "kPutA3Uj0-QbVLktyD80_C_XjUspVZF3HJuPinkN_RU",
+        "at": 1766400000002,
+        "sig": "MEUCIQDPTAMlhK31KszAnhAVTdJhplygf20q6lNPc/er/MZzjgIgfPsCQjXYf6JBp5K+rf8OL+CdgpTkthKOetZdS3M2+Jg="
+      },
+      {
+        "id": "3i_0DiUMeGsRpzJRcCb1Pke134RcVcSE3UKw7oqzimU",
+        "kind": "phone",
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEeCyY5AlF2/AZyvNeO0h0sqAV8kdSBKspm/cGkdEFq+B1kSg1rryJLByMdWp+QZFDYFu1kYcdoBYbBVc1/oo5sg==",
+        "by": "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+        "at": 1766400000003,
+        "sig": "MEUCIEe1GTJDtFo+UCWx+VMSGdo4ZBqejKh+dTYH9VlQmVqfAiEApceZ9TxzAMYdoFW1KL6+XXRfbJ/yENJLg90bCVqOdOU="
+      },
+      {
+        "id": "kPutA3Uj0-QbVLktyD80_C_XjUspVZF3HJuPinkN_RU",
+        "kind": "phone",
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIX5Uz4bqoSGFn9F9cXU7le3jwAIXf0smptuAUzkBj4Ei4TYDdhcQJy3pYSFbTuFkW3UouvjjjVlcZ+14PYtXdA==",
+        "by": "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+        "at": 1766400000001,
+        "sig": "MEUCIC8zkAtfydH0yhJ0Y4OwiEYYT7IDEB2ivCo3htBd0c5RAiEAvLjkizrEGUC3xe5mj6PZOKjFWTgMnYpbUJAoGsZ69+Q="
+      },
+      {
+        "id": "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+        "kind": "computer",
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECPOscmp2l16OuSXW0tONz6zi/lLyKZa7zp8yWMNYYQbl1H9GLia3lEdTbMgddA2dbyV2cEccUB8M3WCz4JEjBA==",
+        "pin": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+        "by": "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+        "at": 1766400000000,
+        "sig": "MEQCIDaKBpJWW+uNvnKg8jBL3Me0PXpOCJLaQQS3PFF7wxb0AiBIfr8GIdXz4qH/3Q/b23D7yHHAfdijzpbvifZ5VVnKhA=="
+      },
+      {
+        "id": "VgMFhCtx3R9kF4nXWu3U7dA1oCFoV0Lv73xA93r_FfE",
+        "kind": "phone",
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiVPGTEwR0D48oGKkzb1UYnOkFmljOQ4szL6y/81TKijTFvj+yGGm9ejyt6w0IuwM83B+HWnbRQixB1jDEMPpSg==",
+        "by": "VgMFhCtx3R9kF4nXWu3U7dA1oCFoV0Lv73xA93r_FfE",
+        "at": 1766400000007,
+        "sig": "MEUCIQDy+xt+MxBYgVhS41yh+s5ym9zrbxVv6y9D4F5I8vKxCwIgJoYYghqteFCbYGBirJGtPbU8EFfMpstDMl4X1hpslWo="
+      },
+      {
+        "id": "VgMFhCtx3R9kF4nXWu3U7dA1oCFoV0Lv73xA93r_FfE",
+        "kind": "phone",
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiVPGTEwR0D48oGKkzb1UYnOkFmljOQ4szL6y/81TKijTFvj+yGGm9ejyt6w0IuwM83B+HWnbRQixB1jDEMPpSg==",
+        "by": "3i_0DiUMeGsRpzJRcCb1Pke134RcVcSE3UKw7oqzimU",
+        "at": 1766400000008,
+        "sig": "MEUCIQC3fFJmTWD8xA4qZGGnWJE0WgGyRxZIYpFy/Ml+CblbbQIgSYKyGEc/us9B/vcrRfV7XAvWJpng1Fazh4Jid1aqq1Y="
+      },
+      {
+        "id": "kPutA3Uj0-QbVLktyD80_C_XjUspVZF3HJuPinkN_RU",
+        "kind": "phone",
+        "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIX5Uz4bqoSGFn9F9cXU7le3jwAIXf0smptuAUzkBj4Ei4TYDdhcQJy3pYSFbTuFkW3UouvjjjVlcZ+14PYtXdA==",
+        "by": "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+        "at": 1766400000101,
+        "sig": "MEUCIC8zkAtfydH0yhJ0Y4OwiEYYT7IDEB2ivCo3htBd0c5RAiEAvLjkizrEGUC3xe5mj6PZOKjFWTgMnYpbUJAoGsZ69+Q="
+      }
+    ],
+    "profiles": [
+      {
+        "id": "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+        "name": "vini-notebook",
+        "addresses": [
+          "192.168.15.10:41730",
+          "100.85.247.38:41730"
+        ],
+        "at": 1766400000005,
+        "sig": "MEUCIQCtOGB45mtIdQgE8PO0mPOE+Wfxik/GkEy4/Jx+/TEupAIgRcu3ppjSvnewrN0xe8IduyfKRqDY+9fxEmyfnWo5SIs="
+      },
+      {
+        "id": "kPutA3Uj0-QbVLktyD80_C_XjUspVZF3HJuPinkN_RU",
+        "name": "POCO X8 Pro",
+        "addresses": [],
+        "at": 1766400000006,
+        "sig": "MEUCIC9K3qPbXa0HKjEzD6GyRMWdtDEyRSuetRi++bmx2TS6AiEAowgUxYBMlU80HZra5TIL6QnL/21ZTpXBa4YkwoGitww="
+      }
+    ],
+    "removals": [
+      {
+        "id": "3i_0DiUMeGsRpzJRcCb1Pke134RcVcSE3UKw7oqzimU",
+        "by": "6EoazCCCwfgIzd4094ROYxfa7BKwdEvDJJmjhHrnukU",
+        "at": 1766400000004,
+        "sig": "MEQCIEfskusbJQeRvkb3eAX5emXLaqmL0L6SGmcyje90O35aAiBrDF1jDkrjxTU2vZX7ngbbuR6FMp9Luq0kkyXGyfbTMQ=="
+      }
+    ]
+  },
+  "valid": [
+    "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+    "6EoazCCCwfgIzd4094ROYxfa7BKwdEvDJJmjhHrnukU",
+    "kPutA3Uj0-QbVLktyD80_C_XjUspVZF3HJuPinkN_RU"
+  ],
+  "removed": [
+    "3i_0DiUMeGsRpzJRcCb1Pke134RcVcSE3UKw7oqzimU"
+  ],
+  "rejected": [
+    "VgMFhCtx3R9kF4nXWu3U7dA1oCFoV0Lv73xA93r_FfE"
+  ],
+  "names": {
+    "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI": "A",
+    "kPutA3Uj0-QbVLktyD80_C_XjUspVZF3HJuPinkN_RU": "P",
+    "6EoazCCCwfgIzd4094ROYxfa7BKwdEvDJJmjhHrnukU": "B",
+    "3i_0DiUMeGsRpzJRcCb1Pke134RcVcSE3UKw7oqzimU": "Q",
+    "VgMFhCtx3R9kF4nXWu3U7dA1oCFoV0Lv73xA93r_FfE": "X"
+  },
+  "join": {
+    "group": "561AmzdF9Ya4V5hGKUhJxlcHbdWYRHxkIqmm3DMozzI",
+    "pin": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    "member": "kPutA3Uj0-QbVLktyD80_C_XjUspVZF3HJuPinkN_RU",
+    "at": 1766400000010,
+    "sig": "MEUCIQDLVoLMsStIlmfTba7uqQAZMRrgnzU/H91jndJ0yj07ogIgN7uZxzv2YoakVfvI88vq/NSb19WQKyxkoHnymhbom6s="
+  }
+}
