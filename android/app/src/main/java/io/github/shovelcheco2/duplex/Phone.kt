@@ -83,6 +83,11 @@ sealed interface PhoneEvent {
     data class FileReceived(val item: TransferItem) : PhoneEvent
     data class NotificationDismissed(val key: String) : PhoneEvent
 
+    /** The computer answered the hello; its group key and id are on the Phone. */
+    data object Hello : PhoneEvent
+
+    data class GroupSync(val payload: JSONObject) : PhoneEvent
+
     /** [respond] takes null once the app got the reply, or the error code for the computer. */
     data class NotificationReply(val key: String, val text: String, val respond: (String?) -> Unit) : PhoneEvent
 }
@@ -132,7 +137,16 @@ class Phone(
     private val locate: suspend (ByteArray, Address) -> Address? = { _, _ -> null },
     private val onMoved: (Address) -> Unit = {},
     private val history: HistoryFile? = null,
+    // This phone's group key and group id for the hello; both null keeps the pre-group behaviour.
+    private val groupHello: () -> Pair<String, String?>? = { null },
 ) {
+    /** What the computer said about the group in its last hello. */
+    @Volatile var serverKey: String? = null
+        private set
+    @Volatile var serverGroup: String? = null
+        private set
+    @Volatile private var serverGroups = false
+
     // Starts at the paired address; discovery may move it when the computer's IP changes.
     @Volatile private var address = Address(credential.host, credential.port)
     @Volatile private var moved = false
@@ -258,7 +272,8 @@ class Phone(
 
     private inner class Listener(private val closed: CompletableDeferred<Link>) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            webSocket.send(Protocol.hello(deviceName))
+            val group = groupHello()
+            webSocket.send(Protocol.hello(deviceName, group?.first, group?.second))
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -303,6 +318,10 @@ class Phone(
                 serverHistory = (0 until caps.length()).any { caps.get(it) == "history" }
                 serverAlerts = (0 until caps.length()).any { caps.get(it) == "battery_alert" }
                 serverNotifications = (0 until caps.length()).any { caps.get(it) == "notifications" }
+                serverGroups = (0 until caps.length()).any { caps.get(it) == "group" }
+                serverKey = msg.payload.optString("key").takeIf { serverGroups && msg.payload.has("key") }
+                serverGroup = msg.payload.optString("group").takeIf { serverGroups && msg.payload.has("group") }
+                _events.tryEmit(PhoneEvent.Hello)
                 if (moved) {
                     moved = false
                     onMoved(address)
@@ -319,6 +338,7 @@ class Phone(
             }
             "ping" -> ws.send(Protocol.build("pong", JSONObject().put("re", msg.id)))
             "notification.removed" -> _events.tryEmit(PhoneEvent.NotificationDismissed(msg.payload.getString("key")))
+            "group.sync" -> if (serverGroups) _events.tryEmit(PhoneEvent.GroupSync(msg.payload))
             "notification.reply" -> {
                 val re = msg.id
                 val respond = { code: String? ->
@@ -415,6 +435,9 @@ class Phone(
     }
 
     /** Mirrored notifications are live only: nothing is queued for a desktop that is not connected. */
+    fun sendGroup(payload: JSONObject): Boolean =
+        _link.value == Link.Online && serverGroups && send(Protocol.build("group.sync", payload))
+
     fun sendNotification(type: String, payload: JSONObject): Boolean =
         _link.value == Link.Online && serverNotifications && send(Protocol.build(type, payload))
 

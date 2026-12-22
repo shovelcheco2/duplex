@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.Base64
 
 class DuplexApplication : Application() {
     val connection by lazy { Connection(this) }
@@ -182,6 +183,7 @@ class Connection(private val app: Application) {
             reportBattery()
             _loaded.value = true
             refresh()
+            joinMissing()
         }
         scope.launch {
             peers.flatMapLatest { list ->
@@ -220,6 +222,7 @@ class Connection(private val app: Application) {
     }
 
     private val discovery = Discovery(app)
+    private val membership by lazy { Membership(app) }
 
     /** Saved only after the pinned connection opened at the new address. */
     private suspend fun moveTo(deviceId: String, address: Address) {
@@ -235,9 +238,10 @@ class Connection(private val app: Application) {
             cred, deviceName, sink, scope,
             autoAccept = { _autoAccept.value },
             openOnArrival = { _openOnComputer.value },
-            locate = discovery::find,
+            locate = { fingerprint, current -> discovery.find(fingerprint, current) ?: groupAddress(fingerprint, current) },
             onMoved = { address -> scope.launch { moveTo(cred.deviceId, address) } },
             history = HistoryFile(app.filesDir, cred.deviceId),
+            groupHello = { membership.signer.key to membership.id },
         ),
     )
 
@@ -341,9 +345,11 @@ class Connection(private val app: Application) {
         refresh()
     }
 
+    /** Also removes the computer from the group, so the other phones forget it too. */
     suspend fun unpair() {
         val current = requirePeer()
-        current.phone.unpair()
+        membership.computerFor(current.cred.fingerprint)?.let { membership.remove(it.id) }?.let(::spread)
+        runCatching { current.phone.unpair() }
         drop(current, null)
     }
 
@@ -438,9 +444,85 @@ class Connection(private val app: Application) {
 
     suspend fun cancel(id: String) = holder(id).cancel(id)
 
+    private fun spread(payload: JSONObject) {
+        peers.value.forEach { it.phone.sendGroup(payload) }
+    }
+
+    private fun onHello(from: Peer) {
+        val key = from.phone.serverKey ?: return
+        // A computer without a group joins this phone's; otherwise the computer's group.sync does the work.
+        if (membership.id != null && from.phone.serverGroup == null) {
+            membership.admitComputer(key, from.cred.fingerprint)?.let(::spread)
+        }
+        joinMissing()
+    }
+
+    private fun onGroupSync(payload: JSONObject) {
+        val wasMember = membership.id != null
+        if (!membership.receive(payload)) return
+        val state = membership.state ?: return
+        if (wasMember && membership.id == null) {
+            val inGroup = peers.value.filter { membership.computerFor(it.cred.fingerprint) != null }
+            membership.leave()
+            inGroup.forEach { drop(it, null) }
+            _messages.tryEmit("Este celular foi removido do grupo.")
+            return
+        }
+        for (p in peers.value) {
+            val member = membership.computerFor(p.cred.fingerprint) ?: continue
+            if (!state.valid(member.id)) drop(p, "${p.cred.serverName} saiu do grupo.")
+        }
+        spread(state.payload())
+        joinMissing()
+    }
+
+    private var joining = false
+
+    /** Asks each computer of the group this phone has no pairing with for a credential. */
+    private fun joinMissing() {
+        val state = membership.state ?: return
+        if (joining || membership.id == null) return
+        val known = peers.value.map { GroupCrypto.b64url(it.cred.fingerprint) }.toSet()
+        val missing = state.validMembers().filter { it.kind == "computer" && it.pin !in known }
+        if (missing.isEmpty()) return
+        joining = true
+        scope.launch {
+            try {
+                missing.forEach { join(it) }
+            } finally {
+                joining = false
+            }
+        }
+    }
+
+    private suspend fun join(computer: Member) {
+        val pin = Base64.getUrlDecoder().decode(computer.pin)
+        val addresses = membership.state?.profiles?.get(computer.id)?.addresses.orEmpty().mapNotNull(::parseAddress)
+        for (address in addresses) {
+            val request = withContext(Dispatchers.IO) { membership.joinRequest(computer, deviceName) }
+            val cred = runCatching { DuplexClient.join(address, pin, request) }.getOrNull() ?: continue
+            withContext(Dispatchers.IO) { store.save(cred) }
+            peers.update { list -> list.filterNot { it.cred.fingerprint.contentEquals(pin) } + peer(cred) }
+            Shortcuts.sync(app, computers.value)
+            reportBattery()
+            refresh()
+            return
+        }
+    }
+
+    /** The next address the group lists for this computer, so a phone away from home tries Tailscale. */
+    private fun groupAddress(fingerprint: ByteArray, current: Address): Address? {
+        val member = membership.computerFor(fingerprint) ?: return null
+        val list = membership.state?.profiles?.get(member.id)?.addresses.orEmpty().mapNotNull(::parseAddress)
+        if (list.isEmpty()) return null
+        return list[(list.indexOf(current) + 1) % list.size].takeIf { it != current }
+    }
+
     private fun onEvent(from: Peer, event: PhoneEvent) {
         val server = from.cred.serverName
         when (event) {
+            PhoneEvent.Hello -> onHello(from)
+            is PhoneEvent.GroupSync -> onGroupSync(event.payload)
             is PhoneEvent.Clipboard -> copyToClipboard(app, event.text)
             is PhoneEvent.Received -> {
                 // Something sent from the computer is meant to be pasted here.
@@ -471,6 +553,14 @@ class Connection(private val app: Application) {
         private const val SELECTED = "selected_computer"
         private const val ONLINE_TIMEOUT_MS = 8_000L
     }
+}
+
+/** "192.168.0.2:41730" or "[fd00::1]:41730", as the group profiles list them. */
+fun parseAddress(value: String): Address? {
+    val split = value.lastIndexOf(':')
+    if (split <= 0) return null
+    val port = value.substring(split + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+    return Address(value.substring(0, split).removePrefix("[").removeSuffix("]"), port)
 }
 
 fun copyToClipboard(context: Context, text: String) {

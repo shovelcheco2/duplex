@@ -19,6 +19,11 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import org.json.JSONObject
 import kotlin.random.Random
 
 // Talks to a real desktop service started by tools/interop.sh, which also
@@ -98,12 +103,43 @@ class InteropTest {
         assertTrue(what, check())
     }
 
+    private val groupPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+    private val groupKey = Base64.getEncoder().encodeToString(groupPair.public.encoded)
+    private val groupId = GroupCrypto.memberId(groupPair.public.encoded)
+
+    private fun groupSign(text: String): String = Signature.getInstance("SHA256withECDSA").run {
+        initSign(groupPair.private)
+        update(text.toByteArray())
+        Base64.getEncoder().encodeToString(sign())
+    }
+
+    /** A signed join gives this phone's existing pairing a fresh token; a stale or forged one is refused. */
+    private suspend fun joinTheGroup(cred: Credential, group: String): Credential {
+        val pin = GroupCrypto.b64url(cred.fingerprint)
+        fun body(at: Long, sig: String = groupSign(GroupCrypto.joinText(group, pin, groupId, at))) = JSONObject()
+            .put("v", 1).put("group", group).put("member", groupId).put("at", at).put("sig", sig).put("device_name", "Teste JVM")
+        val address = Address(cred.host, cred.port)
+        val stale = failure { DuplexClient.join(address, cred.fingerprint, body(System.currentTimeMillis() - 3_600_000)) }
+        assertTrue(stale.message, stale.message!!.contains("stale"))
+        val forged = failure { DuplexClient.join(address, cred.fingerprint, body(System.currentTimeMillis(), groupSign("outra coisa"))) }
+        assertTrue(forged.message, forged.message!!.contains("not_member"))
+        val joined = DuplexClient.join(address, cred.fingerprint, body(System.currentTimeMillis()))
+        assertEquals(cred.deviceId, joined.deviceId)
+        assertEquals(cred.serverName, joined.serverName)
+        assertTrue(failure { DuplexClient.ping(cred, "Teste JVM") }.revoked)
+        DuplexClient.ping(joined, "Teste JVM")
+        return joined
+    }
+
     private suspend fun exchangeEverything(cred: Credential) {
         val received = Files.createTempDirectory("duplex-phone").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         var autoAccept = false
         // The upload is a .bin, which the desktop never opens: this checks it accepts the flag without launching anything.
-        val phone = Phone(cred, "Teste JVM", DirSink(received), scope, autoAccept = { autoAccept }, openOnArrival = { true })
+        val phone = Phone(
+            cred, "Teste JVM", DirSink(received), scope, autoAccept = { autoAccept }, openOnArrival = { true },
+            groupHello = { groupKey to null },
+        )
         val events = java.util.concurrent.CopyOnWriteArrayList<PhoneEvent>()
         scope.launch { phone.events.collect { events.add(it) } }
         try {
@@ -111,6 +147,13 @@ class InteropTest {
             phone.start()
             withTimeout(10_000) { phone.link.first { it == Link.Online } }
             until("bateria no desktop") { cli("status").contains("Teste JVM  conectado, bateria 42%") }
+
+            // The computer founds the group on this hello and admits the phone, signed in Python, checked in Kotlin.
+            until("grupo recebido") { events.any { it is PhoneEvent.GroupSync } }
+            val group = parseSync(events.filterIsInstance<PhoneEvent.GroupSync>().last().payload)
+            assertTrue(group.valid(groupId))
+            assertEquals(group.group, phone.serverGroup)
+            assertEquals(GroupCrypto.b64url(cred.fingerprint), group.members.getValue(group.group).pin)
 
             val sent = phone.sendText("olá do celular")
             until("texto entregue") { phone.activity.value.first { it.id == sent.id }.delivered }
@@ -179,8 +222,14 @@ class InteropTest {
             }
             until("exclusão feita fora da rede chega ao computador") { offline.id !in cli("transfers") }
 
-            phone.unpair()
-            assertEquals(Link.Revoked, phone.link.value)
+            phone.stop()
+            until("celular desconectado antes de entrar pelo grupo") { phone.link.value == Link.Offline }
+            val joined = joinTheGroup(cred, phone.serverGroup!!)
+            val rejoined = Phone(joined, "Teste JVM", DirSink(received), scope)
+            rejoined.start()
+            withTimeout(10_000) { rejoined.link.first { it == Link.Online } }
+            rejoined.unpair()
+            assertEquals(Link.Revoked, rejoined.link.value)
             assertTrue(cli("status").contains("Nenhum dispositivo pareado."))
         } finally {
             phone.stop()

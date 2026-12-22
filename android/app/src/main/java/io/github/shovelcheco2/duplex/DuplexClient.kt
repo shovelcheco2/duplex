@@ -94,6 +94,26 @@ object DuplexClient {
         )
     }
 
+    /** A credential from a computer of the group, signed with the phone's group key instead of a QR secret. */
+    suspend fun join(address: Address, pin: ByteArray, body: JSONObject): Credential {
+        val client = base.newBuilder().pinnedTo(pin).build()
+        val request = Request.Builder().url(url(address.host, address.port, "/v1/group/join"))
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        val response = try {
+            client.newCall(request).await()
+        } catch (e: IOException) {
+            throw DuplexException(e.describe())
+        }
+        val data = withContext(Dispatchers.IO) {
+            response.use { runCatching { JSONObject(it.body.string()) }.getOrNull() }
+        } ?: throw DuplexException("Resposta inválida do computador")
+        if (response.code != 200) throw DuplexException("Entrada no grupo recusada (${data.optString("error")})")
+        return Credential(
+            address.host, address.port, pin,
+            data.getString("device_id"), data.getString("token"), data.getString("server_name"),
+        )
+    }
+
     suspend fun ping(cred: Credential, deviceName: String): PingResult {
         val client = base.newBuilder().pinnedTo(cred.fingerprint).build()
         val request = Request.Builder()
@@ -127,10 +147,16 @@ object DuplexClient {
         })
         try {
             return withTimeout(15_000) {
-                suspend fun receive(): Protocol.Message = try {
-                    Protocol.parse(incoming.receive().getOrThrow())
-                } catch (e: Protocol.Error) {
-                    throw DuplexException("Mensagem inválida do computador (${e.code})")
+                // The computer may push other messages (group.sync, status) right after its hello.
+                suspend fun receive(): Protocol.Message {
+                    while (true) {
+                        val msg = try {
+                            Protocol.parse(incoming.receive().getOrThrow())
+                        } catch (e: Protocol.Error) {
+                            throw DuplexException("Mensagem inválida do computador (${e.code})")
+                        }
+                        if (msg.type == "hello" || msg.type == "pong") return msg
+                    }
                 }
 
                 ws.send(Protocol.hello(deviceName))
