@@ -10,6 +10,7 @@ from aiohttp import WSMsgType, web
 
 from . import protocol
 from .group import Group, member_id
+from .peers import Peers
 from .store import Activity, Device, DeviceStore, Transfer, now
 from .transfers import Transfers
 
@@ -84,6 +85,8 @@ class Hub:
         self.addresses: Callable[[], list[str]] = list
         # Group key each connected device announced in its hello.
         self._keys: dict[str, str] = {}
+        # Outgoing links to the other computers of the group; set by the service.
+        self.peers: Peers | None = None
         self._sessions: dict[str, web.WebSocketResponse] = {}
         # Offers sent but not yet acknowledged, re-sent when the device says hello again.
         self._outbox: dict[str, dict[str, str]] = {}
@@ -101,6 +104,7 @@ class Hub:
         self._replies: dict[str, tuple[str, asyncio.Future[str | None]]] = {}
         self._listeners: list[Listener] = []
         self.transfers = Transfers(store, self._deliver, self.emit, self.target_dir, self.auto_accept)
+        self.transfers.uploader = self.upload_for
 
     def download_dir(self) -> Path:
         configured = self.store.setting("download_dir")
@@ -146,10 +150,21 @@ class Hub:
                 log.exception("falha num ouvinte de %s", event)
 
     def devices(self) -> list[DeviceView]:
-        return [DeviceView(d, d.id in self._sessions) for d in self.store.list()]
+        return [DeviceView(d, self.is_connected(d.id)) for d in self.store.list()]
 
     def is_connected(self, device_id: str) -> bool:
-        return device_id in self._sessions
+        link = self._link(device_id)
+        return link.online if link is not None else device_id in self._sessions
+
+    def computer_member(self, device_id: str) -> str | None:
+        """The group member id when this pairing is another computer of the group."""
+        member = self.store.members().get(device_id)
+        record = self.group.state.members.get(member) if member and self.group is not None else None
+        return member if record is not None and record.kind == "computer" else None
+
+    def _link(self, device_id: str):
+        member = self.computer_member(device_id)
+        return self.peers.link(member) if member and self.peers is not None else None
 
     async def revoke(self, device_id: str, spread: bool = False) -> bool:
         """With spread, the device also leaves the group, so every member forgets it."""
@@ -245,10 +260,7 @@ class Hub:
                 await ws.send_str(protocol.build("hello", self._hello()))
                 if self._in_group(device.id):
                     await ws.send_str(protocol.build("group.sync", self.group.state.payload()))
-                for pending in list(self._outbox.get(device.id, {}).values()):
-                    await ws.send_str(pending)
-                await self._send_history_deletes(device.id)
-                await self._deliver_clipboard(device.id)
+                await self._flush(device.id)
             case "group.sync":
                 # Only from a paired device, so a computer without a group may take this one's.
                 if self.group is not None and self.group.receive(msg.payload, adopt=True):
@@ -327,6 +339,11 @@ class Hub:
         if self.group.id is None and theirs is None:
             self.group.found(self.name, self.addresses())
             log.info("grupo criado")
+        mid = member_id(base64.b64decode(key))
+        if self.group.id is not None and theirs == self.group.id and self.group.state.valid(mid):
+            # Already a member, phone or computer: only link this pairing to it.
+            self.store.set_member(device.id, mid)
+            return
         if self.group.id is not None and theirs in (None, self.group.id):
             # Paired here, so trusted: admitted (again, if it had been removed).
             before = self.group.state.payload()
@@ -347,8 +364,12 @@ class Hub:
             group.leave()
             for device_id in gone:
                 await self.revoke(device_id)
+            if self.peers is not None:
+                await self.peers.update()
             self.emit("group-changed")
             return
+        # A computer that just joined has no profile yet; the others need its addresses to reach it.
+        group.set_profile(self.name, self.addresses())
         for device_id, member in self.store.members().items():
             if not group.state.valid(member):
                 await self.revoke(device_id)
@@ -357,10 +378,43 @@ class Hub:
             if group.state.valid(mid) and self.store.members().get(device_id) != mid:
                 self.store.set_member(device_id, mid)
         raw = protocol.build("group.sync", group.state.payload())
-        for device_id in list(self._sessions):
+        for device_id, ws in list(self._sessions.items()):
             if device_id != skip and self._in_group(device_id):
-                await self._deliver(device_id, raw)
+                await ws.send_str(raw)
+        if self.peers is not None:
+            await self.peers.update()
+            await self.peers.broadcast(raw)
         self.emit("group-changed")
+
+    async def peer_message(self, member: str, msg: protocol.Message) -> None:
+        """What another computer answers on this computer's outgoing link to it."""
+        device_id = self.store.device_for_member(member)
+        if device_id is None:
+            return
+        match msg.type:
+            case "ack":
+                self._acknowledged(device_id, msg.payload["re"])
+            case "error":
+                self._answered(device_id, msg.payload.get("re"), msg.payload["code"])
+            case "transfer.accept" | "transfer.reject" | "transfer.cancel":
+                await self.transfers.on_message(device_id, msg)
+            case "group.sync":
+                if self.group is not None and self.group.receive(msg.payload, adopt=False):
+                    await self._group_changed()
+
+    async def peer_connected(self, member: str) -> None:
+        device_id = self.store.device_for_member(member)
+        if device_id is not None:
+            await self._flush(device_id)
+        self.emit("devices-changed")
+
+    def peer_disconnected(self, _member: str) -> None:
+        self.emit("devices-changed")
+
+    def upload_for(self, device_id: str):
+        """How to push an accepted transfer to another computer; None for phones, which download."""
+        link = self._link(device_id)
+        return link.upload if link is not None else None
 
     async def group_updated(self) -> None:
         await self._group_changed()
@@ -458,7 +512,17 @@ class Hub:
         if not self.store.exists(device_id):
             raise KeyError(device_id)
 
+    async def _flush(self, device_id: str) -> None:
+        for pending in list(self._outbox.get(device_id, {}).values()):
+            await self._deliver(device_id, pending)
+        await self._send_history_deletes(device_id)
+        await self._deliver_clipboard(device_id)
+
     async def _deliver(self, device_id: str, raw: str) -> bool:
+        if self.computer_member(device_id) is not None:
+            # Another computer receives on its own server, through this computer's outgoing link.
+            link = self._link(device_id)
+            return link is not None and await link.send(raw)
         ws = self._sessions.get(device_id)
         if ws is None:
             return False

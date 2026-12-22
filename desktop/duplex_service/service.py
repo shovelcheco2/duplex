@@ -11,6 +11,7 @@ from aiohttp import web
 
 from .group import Group, Signer
 from .hub import Hub
+from .peers import Peers
 from .identity import load_or_create
 from .pairing import PairingInfo, PairingWindow, build_uri
 from .server import DuplexServer, bind
@@ -60,6 +61,10 @@ class Service:
         self.group = Group(root / "group.json", Signer(self.identity.key_path, self.identity.fingerprint))
         self.hub = Hub(self.store, name, self.group)
         self.hub.addresses = self.addresses
+        self.hub.peers = Peers(
+            root, self.group, lambda: self.hub.name, self.hub._hello,
+            self.hub.peer_message, self.hub.peer_connected, self.hub.peer_disconnected,
+        )
         self.server = DuplexServer(self.identity, self.hub, self._approve)
         self._fixed_host = host
         self._wanted_port = port
@@ -86,11 +91,13 @@ class Service:
         self._runner = web.AppRunner(self.server.app(), access_log=None)
         await self._runner.setup()
         await self._apply_network()
+        await self.hub.peers.update()
         self._monitor = asyncio.create_task(self._watch_network())
 
     async def stop(self) -> None:
         if self._monitor is not None:
             self._monitor.cancel()
+        await self.hub.peers.close()
         await self._close_site()
         if self._runner is not None:
             await self._runner.cleanup()

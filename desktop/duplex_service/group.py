@@ -338,11 +338,24 @@ class Group:
             return "stale"
         record = self.state.members.get(member)
         if (
-            self.id is None or record is None or not self.state.valid(member) or record.kind != "phone"
+            self.id is None or record is None or not self.state.valid(member) or member == self.signer.id
             or not verify(record.key, join_text(self.state.group, self.signer.pin, member, at), sig)
         ):
             return "not_member"
         return None
+
+    def join_request(self, computer: Member, device_name: str) -> dict:
+        """What this computer posts to another computer of the group to get a credential there."""
+        at = self._clock()
+        return {
+            "v": 1, "group": self.state.group, "member": self.signer.id, "at": at, "device_name": device_name,
+            "sig": self.signer.sign(join_text(self.state.group, computer.pin, self.signer.id, at)),
+            "state": self.state.payload(),
+        }
+
+    def computers(self) -> list[Member]:
+        """The other computers of the group."""
+        return [m for m in self.state.valid_members() if m.kind == "computer" and m.id != self.signer.id]
 
     def leave(self) -> None:
         self.state = State()

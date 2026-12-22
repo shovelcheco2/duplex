@@ -85,6 +85,8 @@ class Transfers:
         self._sources: dict[str, Path] = {}
         self._timers: dict[str, asyncio.TimerHandle] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        # Device id -> upload function, for devices that take a PUT instead of downloading (other computers).
+        self.uploader: Callable[[str], Callable | None] | None = None
         self._mode = 0o666 & ~_umask()
         for item in store.transfers():
             if not item.finished:
@@ -165,7 +167,11 @@ class Transfers:
         match msg.type:
             case "transfer.accept" if item.direction == "out" and item.state == "offered":
                 self._update(transfer_id, state="accepted")
-                self._expire_after(transfer_id, self.start_ttl, reject=False)
+                upload = self.uploader(device_id) if self.uploader else None
+                if upload is None:
+                    self._expire_after(transfer_id, self.start_ttl, reject=False)
+                else:
+                    self._tasks[transfer_id] = asyncio.ensure_future(self._push(item, upload))
             case "transfer.reject" if item.direction == "out" and item.state == "offered":
                 self._update(transfer_id, state="rejected", code=msg.payload["reason"])
             case "transfer.cancel":
@@ -353,6 +359,26 @@ class Transfers:
                     except FileNotFoundError:
                         pass
                 os.close(dir_fd)
+
+    async def _push(self, item: Transfer, upload) -> None:
+        """Between computers the side with the file uploads it, so the offer's sender does the PUT."""
+        source = self._sources.get(item.id)
+        self._update(item.id, state="transferring")
+        try:
+            code = "cancelled" if source is None else await upload(item.id, source, item.size, self._progress(item))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("falha ao enviar %s para outro computador: %s", item.id, e)
+            code = "io_error"
+        finally:
+            self._tasks.pop(item.id, None)
+        if self._items[item.id].finished:
+            return
+        if code is None:
+            self._update(item.id, state="done", transferred=item.size)
+        else:
+            self._fail(item.id, code)
 
     def _fail(self, transfer_id: str, code: str) -> None:
         item = self._items.get(transfer_id)

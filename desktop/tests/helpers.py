@@ -7,6 +7,7 @@ from yarl import URL
 from duplex_service import client, protocol
 from duplex_service.group import Group, Signer
 from duplex_service.hub import Hub
+from duplex_service.peers import Peers
 from duplex_service.identity import load_or_create
 from duplex_service.pairing import PairingInfo
 from duplex_service.server import DuplexServer, bind, start
@@ -24,7 +25,7 @@ class Approver:
 
 
 @contextlib.asynccontextmanager
-async def running(tmp_path, approver=None, label="a", group=False):
+async def running(tmp_path, approver=None, label="a", group=False, name="Desktop"):
     identity = load_or_create(tmp_path / label / "identity")
     store = DeviceStore(tmp_path / label / "devices.db")
     # Never let a test write into the real Downloads or Pictures.
@@ -32,13 +33,22 @@ async def running(tmp_path, approver=None, label="a", group=False):
         store.set_setting(key, str(tmp_path / label / key))
     store.set_setting("auto_accept", "0")
     shared = Group(tmp_path / label / "group.json", Signer(identity.key_path, identity.fingerprint)) if group else None
-    server = DuplexServer(identity, Hub(store, "Desktop", shared), approver or Approver())
+    hub = Hub(store, name, shared)
+    server = DuplexServer(identity, hub, approver or Approver())
     sock = bind("127.0.0.1", 0)
     port = sock.getsockname()[1]
+    if shared is not None:
+        hub.addresses = lambda: [f"127.0.0.1:{port}"]
+        hub.peers = Peers(
+            tmp_path / label, shared, lambda: hub.name, hub._hello, hub.peer_message, hub.peer_connected,
+            hub.peer_disconnected,
+        )
     runner = await start(server, sock)
     try:
         yield server, port
     finally:
+        if hub.peers is not None:
+            await hub.peers.close()
         await runner.cleanup()
         store.close()
 

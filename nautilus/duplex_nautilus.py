@@ -31,7 +31,7 @@ class DuplexMenu(GObject.GObject, Nautilus.MenuProvider):
         phones.sort(key=lambda d: not d["connected"])
         items = []
         for phone in phones:
-            item = Nautilus.MenuItem(name=f"Duplex::Send::{phone['id']}", label=f"Enviar para {phone['name']}", icon="phone-symbolic")
+            item = Nautilus.MenuItem(name=f"Duplex::Send::{phone['id']}", label=f"Enviar para {phone['name']}", icon="computer-symbolic" if phone.get("kind") == "computer" else "phone-symbolic")
             item.connect("activate", lambda _item, device_id=phone["id"]: Gio.Subprocess.new(
                 [COMMAND, "send", "--to", device_id, *paths], Gio.SubprocessFlags.NONE))
             items.append(item)

@@ -316,7 +316,8 @@ class Window(Adw.ApplicationWindow):
         connected = device["connected"]
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["panel"])
         head = Gtk.Box(margin_start=14, margin_end=14, margin_top=12, margin_bottom=10)
-        head.append(Gtk.Label(label="CONEXÃO", css_classes=["panel-title"], hexpand=True, xalign=0))
+        title = "COMPUTADOR" if device.get("kind") == "computer" else "CONEXÃO"
+        head.append(Gtk.Label(label=title, css_classes=["panel-title"], hexpand=True, xalign=0))
         panel.append(head)
         panel.append(Gtk.Box(css_classes=["seam"]))
 
@@ -340,6 +341,12 @@ class Window(Adw.ApplicationWindow):
         route.append(Gtk.Box(css_classes=["link-line"] + (["ok"] if connected else []), hexpand=True, valign=Gtk.Align.CENTER))
         route.append(Gtk.Label(label=f"{self.state.get('host') or '—'}:{self.state.get('port') or ''}".rstrip(":"), css_classes=["endpoint"]))
         panel.append(route)
+        if self.state.get("tailscale"):
+            away = Gtk.Label(
+                label=f"fora de casa pelo Tailscale: {self.state['tailscale']}", css_classes=["muted", "caption"],
+                xalign=0, margin_start=16, margin_bottom=12,
+            )
+            panel.append(away)
         return panel
 
     def _battery(self, device: dict) -> Gtk.Widget:
@@ -657,7 +664,10 @@ class Window(Adw.ApplicationWindow):
     def _confirm_revoke(self, device: dict) -> None:
         dialog = Adw.AlertDialog(
             heading=f"Desparear {device['name']}?",
-            body="O celular deixa de se conectar a este computador. Para voltar, será preciso parear de novo.",
+            body=(
+                "Ele sai do grupo: deixa de se conectar a este e aos outros aparelhos. "
+                "Para voltar, será preciso parear de novo."
+            ) if self.state.get("group") else "O celular deixa de se conectar a este computador. Para voltar, será preciso parear de novo.",
         )
         dialog.add_response("cancel", "Cancelar")
         dialog.add_response("revoke", "Desparear")

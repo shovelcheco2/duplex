@@ -158,6 +158,9 @@ class Ipc:
             self._signal("ClipboardReceived", "s", data)
         elif event == "file-received":
             self._signal("FileReceived", "ssss", data.id, data.name, data.path or "", data.mime)
+        elif event == "group-changed":
+            self._signal("Changed", "s", "state")
+            self._signal("Changed", "s", "devices")
         elif event in _CHANGED:
             self._signal("Changed", "s", _CHANGED[event])
 
@@ -195,6 +198,7 @@ class Ipc:
             listening=s.host is not None, pairing_remaining=int(s.pairing_remaining),
             download_dir=str(self.hub.download_dir()), pictures_dir=str(self.hub.pictures_dir()),
             auto_accept=self.hub.auto_accept(), fingerprint=s.identity.fingerprint.hex(),
+            group=bool(self.hub.group and self.hub.group.id), tailscale=s.tail_host,
         ),))
 
     async def _m_ListDevices(self):
@@ -203,6 +207,7 @@ class Ipc:
             d = view.device
             rows.append(as_dict(
                 id=d.id, name=d.name, connected=view.connected, paired_at=d.paired_at, last_seen=d.last_seen,
+                kind="computer" if self.hub.computer_member(d.id) else "phone",
                 battery=d.battery, charging=d.charging, status_at=d.status_at,
             ))
         return GLib.Variant("(aa{sv})", (rows,))
