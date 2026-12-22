@@ -10,8 +10,16 @@ class MirrorTest {
 
     private fun mirror(
         choice: AppChoice? = on, ongoing: Boolean = false, summary: Boolean = false, secret: Boolean = false,
-        clearable: Boolean = true, title: String? = "Maria", text: String? = "oi",
-    ) = mirrored(choice, ongoing, summary, secret, clearable, title, text)
+        clearable: Boolean = true, title: String? = "Maria", text: String? = "oi", canReply: Boolean = false,
+    ) = mirrored(choice, ongoing, summary, secret, clearable, title, text, canReply)
+
+    @Test
+    fun replyOnlyWhenTheAppOffersItAndTheChoiceIsInteractive() {
+        assertEquals(true, mirror(canReply = true)!!.replyable)
+        assertEquals(false, mirror()!!.replyable)
+        assertEquals(false, mirror(choice = on.copy(interactive = false), canReply = true)!!.replyable)
+        assertEquals(true, mirror(choice = on.copy(hide = true), canReply = true)!!.replyable)
+    }
 
     @Test
     fun onlyChosenAppsAndRealNotificationsLeave() {

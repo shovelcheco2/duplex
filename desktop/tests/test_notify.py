@@ -195,6 +195,7 @@ class MirrorSetup:
 
         def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False, pixels=None):
             self.shown.append((summary, body, replaces, urgent))
+            self.actions = actions
             on_shown(replaces or self.allocate())
 
         monkeypatch.setattr(self.notifier, "_show", show)
@@ -203,8 +204,10 @@ class MirrorSetup:
         self.next_id += 1
         return self.next_id
 
-    def post(self, key, title="Maria", text="oi", urgent=False, dismissable=True):
-        item = self.hub_module.MirroredNotification("dev", key, "WhatsApp", title, text, urgent, dismissable)
+    def post(self, key, title="Maria", text="oi", urgent=False, dismissable=True, replyable=False):
+        item = self.hub_module.MirroredNotification(
+            "dev", key, "WhatsApp", title, text, urgent, dismissable, replyable=replyable,
+        )
         self.notifier._on_event("notification-posted", item)
 
     def user_closes(self, notification_id, reason=notify.CLOSED_BY_USER):
@@ -350,3 +353,19 @@ def test_closing_an_urgent_banner_cancels_the_step_down(monkeypatch):
     wait_for(lambda: False, seconds=0.1)
     notifier.close()
     assert [method for method, _ in connection.calls] == ["Notify"]
+
+
+def test_reply_button_opens_the_reply_window_without_dismissing(monkeypatch):
+    setup = MirrorSetup(monkeypatch)
+    spawned = []
+    monkeypatch.setattr(setup.notifier, "_spawn", spawned.append)
+    monkeypatch.setattr(notify.Gio.DesktopAppInfo, "new", lambda _id: type("App", (), {"get_executable": lambda _s: "duplex"})())
+    setup.post("k1", replyable=True)
+    assert setup.actions == {"reply": ("Responder", "reply:dev:k1")}
+    setup.notifier._actions[41] = {"reply": "reply:dev:k1"}
+    setup.notifier._on_action(None, None, None, None, None, GLib.Variant("(us)", (41, "reply")))
+    setup.user_closes(41)
+    assert spawned == [["duplex", "--reply", "dev", "k1"]]
+    assert setup.dismissed == []
+    setup.post("k2")
+    assert setup.actions == {}

@@ -216,6 +216,9 @@ object Protocol {
                 }
         },
         "notification.removed" to { p -> p.keySet() == setOf("key") && isUuid(p.get("key")) },
+        "notification.reply" to { p ->
+            p.keySet() == setOf("key", "text") && isUuid(p.get("key")) && validBody(p.get("text"), 2000)
+        },
         "transfer.accept" to ::transferRef,
         "transfer.cancel" to ::transferRef,
         "transfer.reject" to { p ->

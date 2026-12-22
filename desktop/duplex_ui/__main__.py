@@ -11,6 +11,7 @@ from pathlib import Path  # noqa: E402
 
 from gi.repository import Adw, Gdk, Gio, Gtk, PangoCairo  # noqa: E402
 
+from .reply import ReplyWindow, is_reply  # noqa: E402
 from .window import Window  # noqa: E402
 
 APP_ID = "io.github.shovelcheco2.Duplex"
@@ -19,7 +20,7 @@ VERSION = "0.8.0"
 
 class Application(Adw.Application):
     def __init__(self):
-        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         about = Gio.SimpleAction(name="about")
         about.connect("activate", self._about)
         self.add_action(about)
@@ -45,6 +46,14 @@ class Application(Adw.Application):
         css = Gtk.CssProvider()
         css.load_from_path(str(Path(__file__).with_name("style.css")))
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def do_command_line(self, command_line):
+        args = command_line.get_arguments()[1:]
+        if is_reply(args):
+            ReplyWindow(self, args[1], args[2]).present()
+        else:
+            self.activate()
+        return 0
 
     def do_activate(self):
         window = self.get_active_window() or Window(self)

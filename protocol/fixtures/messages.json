@@ -1327,6 +1327,24 @@
           "dismiss"
         ]
       }
+    },
+    {
+      "v": 1,
+      "type": "notification.reply",
+      "id": "5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "payload": {
+        "key": "3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b",
+        "text": "Chego já.\nPode ir."
+      }
+    },
+    {
+      "v": 1,
+      "type": "error",
+      "id": "5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "payload": {
+        "code": "gone",
+        "re": "6b2f3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+      }
     }
   ],
   "invalid": [
@@ -1688,6 +1706,30 @@
     },
     {
       "raw": "{\"v\": 1, \"type\": \"notification.posted\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"app\": \"X\", \"urgent\": false, \"actions\": [], \"icon\": null}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.reply\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.reply\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"text\": \"\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.reply\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"text\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.reply\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"abc\", \"text\": \"oi\"}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.reply\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"text\": \"oi\", \"extra\": 1}}",
+      "error": "bad_payload"
+    },
+    {
+      "raw": "{\"v\": 1, \"type\": \"notification.reply\", \"id\": \"5a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\", \"payload\": {\"key\": \"3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b\", \"text\": 7}}",
       "error": "bad_payload"
     }
   ]

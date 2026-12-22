@@ -82,6 +82,9 @@ sealed interface PhoneEvent {
     data class FileOffered(val item: TransferItem) : PhoneEvent
     data class FileReceived(val item: TransferItem) : PhoneEvent
     data class NotificationDismissed(val key: String) : PhoneEvent
+
+    /** [respond] takes null once the app got the reply, or the error code for the computer. */
+    data class NotificationReply(val key: String, val text: String, val respond: (String?) -> Unit) : PhoneEvent
 }
 
 /** Something the phone can send: read twice, once to hash and once to upload. */
@@ -316,6 +319,16 @@ class Phone(
             }
             "ping" -> ws.send(Protocol.build("pong", JSONObject().put("re", msg.id)))
             "notification.removed" -> _events.tryEmit(PhoneEvent.NotificationDismissed(msg.payload.getString("key")))
+            "notification.reply" -> {
+                val re = msg.id
+                val respond = { code: String? ->
+                    val answer = JSONObject().put("re", re)
+                    send(if (code == null) Protocol.build("ack", answer) else Protocol.build("error", answer.put("code", code)))
+                    Unit
+                }
+                val event = PhoneEvent.NotificationReply(msg.payload.getString("key"), msg.payload.getString("text"), respond)
+                if (!_events.tryEmit(event)) respond("failed")
+            }
             "ack" -> acknowledged(msg.payload.getString("re"))
             "history.delete" -> {
                 val ids = msg.payload.getJSONArray("ids")

@@ -102,7 +102,7 @@ Desligado por padrão. Ligar **Ajustes → Notificações no computador** abre a
 | Opção | O que faz |
 | --- | --- |
 | Esconder o conteúdo | O computador mostra só "Nova notificação" e o ícone do app, sem título, texto ou foto |
-| Fechar no computador fecha no celular | Desligada, a notificação no computador é só para ver |
+| Fechar e responder pelo computador | Fechar no computador fecha no celular, e o botão **Responder** aparece nos apps que aceitam resposta. Desligada, a notificação no computador é só para ver |
 | Aparecer no Não perturbe | Com o Não perturbe do GNOME ligado, a notificação aparece no topo por alguns segundos e depois fica na lista |
 
 Abrir ou dispensar a notificação no celular tira ela do computador. Notificações fixas (música, download, "Ficar conectado") não vão. As que o app marca como secretas aparecem sempre como "Nova notificação".

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import logging
 import time
@@ -13,6 +14,7 @@ from .transfers import Transfers
 
 log = logging.getLogger("duplex")
 
+REPLY_TIMEOUT = 15
 WS_CLOSE_REVOKED = 4401
 WS_CLOSE_REPLACED = 4409
 WS_CLOSE_GOING_AWAY = 1001
@@ -41,6 +43,7 @@ class MirroredNotification:
     urgent: bool
     dismissable: bool
     icon: bytes | None = None
+    replyable: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,10 @@ class Hub:
         self._battery_alerts: dict[str, tuple[str | None, bool]] = {}
         # history.delete id -> (device, item ids); the ids leave the persistent queue on ack.
         self._history_sent: dict[str, tuple[str, list[str]]] = {}
+        # Mirrored notifications still shown, by (device, key); memory only, gone on disconnect.
+        self._notifications: dict[tuple[str, str], MirroredNotification] = {}
+        # notification.reply id -> (device, future with None on ack or the error code).
+        self._replies: dict[str, tuple[str, asyncio.Future[str | None]]] = {}
         self._listeners: list[Listener] = []
         self.transfers = Transfers(store, self._deliver, self.emit, self.target_dir, self.auto_accept)
 
@@ -143,6 +150,7 @@ class Hub:
         removed = self.store.remove(device_id)
         self._outbox.pop(device_id, None)
         self._battery_alerts.pop(device_id, None)
+        self._forget_notifications(device_id)
         ws = self._sessions.pop(device_id, None)
         if ws is not None:
             await ws.close(code=WS_CLOSE_REVOKED, message=b"revoked")
@@ -208,6 +216,7 @@ class Hub:
             if self._sessions.get(device.id) is ws:
                 del self._sessions[device.id]
                 self._capabilities.pop(device.id, None)
+                self._forget_notifications(device.id)
                 self.store.touch(device.id)
                 self.emit("devices-changed")
 
@@ -237,6 +246,8 @@ class Hub:
                 await ws.send_str(protocol.build("pong", {"re": msg.id}))
             case "ack":
                 self._acknowledged(device.id, msg.payload["re"])
+            case "error":
+                self._answered(device.id, msg.payload.get("re"), msg.payload["code"])
             case "device.status":
                 self.store.set_status(device.id, msg.payload["battery"], msg.payload["charging"])
                 self.emit("devices-changed")
@@ -258,11 +269,14 @@ class Hub:
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
             case "notification.posted":
                 p = msg.payload
-                self.emit("notification-posted", MirroredNotification(
+                item = MirroredNotification(
                     device.id, p["key"], p["app"], p.get("title"), p.get("text"), p["urgent"], "dismiss" in p["actions"],
-                    base64.b64decode(p["icon"]) if "icon" in p else None,
-                ))
+                    base64.b64decode(p["icon"]) if "icon" in p else None, "reply" in p["actions"],
+                )
+                self._notifications[(device.id, item.key)] = item
+                self.emit("notification-posted", item)
             case "notification.removed":
+                self._notifications.pop((device.id, msg.payload["key"]), None)
                 self.emit("notification-removed", (device.id, msg.payload["key"]))
             case "clipboard.set":
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
@@ -276,7 +290,47 @@ class Hub:
             case _:
                 await ws.send_str(protocol.build("error", {"code": "unsupported_type", "re": msg.id}))
 
+    def _answered(self, device_id: str, message_id: str | None, code: str | None) -> bool:
+        pending = self._replies.get(message_id) if message_id else None
+        if pending is None or pending[0] != device_id:
+            return False
+        del self._replies[message_id]
+        if not pending[1].done():
+            pending[1].set_result(code)
+        return True
+
+    def _forget_notifications(self, device_id: str) -> None:
+        self._notifications = {ref: n for ref, n in self._notifications.items() if ref[0] != device_id}
+        for message_id, (owner, future) in list(self._replies.items()):
+            if owner == device_id:
+                del self._replies[message_id]
+                if not future.done():
+                    future.set_result("offline")
+
+    def notification(self, device_id: str, key: str) -> MirroredNotification | None:
+        return self._notifications.get((device_id, key))
+
+    async def reply_notification(self, device_id: str, key: str, text: str) -> str | None:
+        """None once the phone handed the reply to the app, otherwise why not."""
+        item = self._notifications.get((device_id, key))
+        if item is None or not item.replyable:
+            return "gone"
+        raw = protocol.build("notification.reply", {"key": key, "text": text})
+        msg = protocol.parse(raw)
+        future = asyncio.get_running_loop().create_future()
+        self._replies[msg.id] = (device_id, future)
+        try:
+            if not await self._deliver(device_id, raw):
+                return "offline"
+            return await asyncio.wait_for(future, REPLY_TIMEOUT)
+        except TimeoutError:
+            return "timeout"
+        finally:
+            self._replies.pop(msg.id, None)
+
     def _acknowledged(self, device_id: str, message_id: str) -> None:
+        if self._answered(device_id, message_id, None):
+            return
         sent = self._history_sent.pop(message_id, None)
         if sent is not None and sent[0] == device_id:
             self.store.drop_history_deletes(device_id, sent[1])
@@ -287,6 +341,7 @@ class Hub:
             self.emit("activity-changed", item)
 
     async def dismiss_notification(self, device_id: str, key: str) -> None:
+        self._notifications.pop((device_id, key), None)
         if "notifications" in self._capabilities.get(device_id, ()):
             await self._deliver(device_id, protocol.build("notification.removed", {"key": key}))
 

@@ -99,9 +99,47 @@ def test_notifications_are_relayed_and_dismissed_back(tmp_path):
                 sent = await receive(ws)
                 assert (sent.type, sent.payload) == ("notification.removed", {"key": key})
             assert events.of("notification-posted") == [
-                MirroredNotification(cred.device_id, key, "WhatsApp", "Maria", None, False, True),
+                MirroredNotification(cred.device_id, key, "WhatsApp", "Maria", None, False, True, replyable=True),
             ]
             assert events.of("notification-removed") == [(cred.device_id, key)]
+
+    run(scenario())
+
+
+def test_reply_waits_for_the_phone_and_reports_why_it_failed(tmp_path):
+    key = "3c6e0b8a-7d2f-4e1a-9b5c-8f0a1d2e3c4b"
+    other = "6b2f3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+
+    async def answer(ws, kind):
+        sent = await receive(ws)
+        assert (sent.type, sent.payload) == ("notification.reply", {"key": key, "text": "já vou"})
+        payload = {"re": sent.id} | ({"code": "gone"} if kind == "error" else {})
+        await ws.send_str(protocol.build(kind, payload))
+
+    async def scenario():
+        async with running(tmp_path) as (server, port):
+            cred = await paired(server, port)
+            hub = server.hub
+            assert await hub.reply_notification(cred.device_id, key, "já vou") == "gone"
+            async with connected(port, cred) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": ["notifications"]}))
+                await receive(ws)
+                for k, actions in ((key, ["reply"]), (other, ["dismiss"])):
+                    await ws.send_str(protocol.build("notification.posted", {
+                        "key": k, "app": "WhatsApp", "title": "Maria", "urgent": False, "actions": actions,
+                    }))
+                await ws.send_str(protocol.build("ping", {}))
+                await receive(ws)
+                assert hub.notification(cred.device_id, key).title == "Maria"
+                assert await hub.reply_notification(cred.device_id, other, "já vou") == "gone"
+                for kind, result in (("ack", None), ("error", "gone")):
+                    reply = asyncio.ensure_future(hub.reply_notification(cred.device_id, key, "já vou"))
+                    await answer(ws, kind)
+                    assert await reply == result
+                pending = asyncio.ensure_future(hub.reply_notification(cred.device_id, key, "já vou"))
+                await receive(ws)
+            assert await pending == "offline"
+            assert hub.notification(cred.device_id, key) is None
 
     run(scenario())
 

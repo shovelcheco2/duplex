@@ -359,6 +359,11 @@ class Connection(private val app: Application) {
             is PhoneEvent.NotificationDismissed -> MirrorService.instance?.let { service ->
                 service.mainExecutor.execute { service.dismiss(event.key) }
             }
+            is PhoneEvent.NotificationReply -> {
+                val service = MirrorService.instance
+                if (service == null) event.respond("gone")
+                else service.mainExecutor.execute { event.respond(service.reply(event.key, event.text)) }
+            }
         }
     }
 

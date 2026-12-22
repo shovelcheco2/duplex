@@ -250,7 +250,8 @@ class Notifier:
             else:
                 self._dismissable.pop(notification_id, None)
 
-        self._show(summary, body, {}, replaces=replaces, on_shown=shown, urgent=data.urgent,
+        actions = {"reply": ("Responder", f"reply:{data.device_id}:{data.key}")} if data.replyable else {}
+        self._show(summary, body, actions, replaces=replaces, on_shown=shown, urgent=data.urgent,
                    pixels=image_data(data.icon) if data.icon else None)
 
     def _unmirror(self, ref: tuple[str, str]) -> None:
@@ -342,6 +343,8 @@ class Notifier:
 
     def _on_action(self, _conn, _sender, _path, _iface, _signal, params) -> None:
         notification_id, key = params.unpack()
+        # GNOME closes the notification after any button; that close must not dismiss it on the phone.
+        self._dismissable.pop(notification_id, None)
         target = self._actions.pop(notification_id, {}).get(key)
         if target:
             self._launch(target)
@@ -362,6 +365,11 @@ class Notifier:
         try:
             if target == "app:":
                 self._activate_app()
+            elif target.startswith("reply:"):
+                _, device_id, key = target.split(":")
+                app = Gio.DesktopAppInfo.new(ICON + ".desktop")
+                if app is not None:
+                    self._spawn([app.get_executable(), "--reply", device_id, key])
             elif target.startswith("folder:"):
                 method, uris = reveal(target.removeprefix("folder:").split("\n"))
                 self.connection.call(
@@ -376,9 +384,12 @@ class Notifier:
     # Started by the user manager, not as a child: a child would inherit this unit's sandbox
     # (NoNewPrivileges, read-only /), and browsers that need their setuid helper abort.
     def _open(self, uri: str) -> None:
-        # ExitType=cgroup keeps the unit, and the app it started, alive after gio exits.
+        self._spawn(["gio", "open", "--", uri])
+
+    def _spawn(self, argv: list[str]) -> None:
+        # ExitType=cgroup keeps the unit, and the app it started, alive after the first process exits.
         launcher = Gio.Subprocess.new(
-            ["systemd-run", "--user", "--collect", "--quiet", "-p", "ExitType=cgroup", "--", "gio", "open", "--", uri],
+            ["systemd-run", "--user", "--collect", "--quiet", "-p", "ExitType=cgroup", "--", *argv],
             Gio.SubprocessFlags.NONE,
         )
         launcher.wait_check_async(None, self._opened)

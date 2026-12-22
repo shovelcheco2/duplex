@@ -196,16 +196,19 @@ def _png(value: object) -> bool:
         return False
 
 
+def _body(value: object, limit: int) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= limit and _utf8_length(value) is not None
+
+
 def _check_notification(payload: dict) -> bool:
     actions = payload.get("actions")
-    text = payload.get("text", "-")
     return (
         payload.keys() - {"title", "text", "icon"} == {"key", "app", "urgent", "actions"}
         and ("icon" not in payload or _png(payload["icon"]))
         and is_uuid(payload["key"])
         and _line(payload["app"], 100)
         and ("title" not in payload or _line(payload["title"], 200))
-        and isinstance(text, str) and 0 < len(text) <= 2000 and _utf8_length(text) is not None
+        and ("text" not in payload or _body(payload["text"], 2000))
         and type(payload["urgent"]) is bool
         and isinstance(actions, list)
         and len(actions) <= 8
@@ -245,6 +248,7 @@ _PAYLOAD_CHECKS = {
     "transfer.result": _check_result,
     "notification.posted": _check_notification,
     "notification.removed": lambda p: p.keys() == {"key"} and is_uuid(p["key"]),
+    "notification.reply": lambda p: p.keys() == {"key", "text"} and is_uuid(p["key"]) and _body(p["text"], 2000),
 }
 
 

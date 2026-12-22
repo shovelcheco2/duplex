@@ -835,7 +835,7 @@ private fun AppChoiceRow(pkg: String, choice: AppChoice, onChange: (AppChoice) -
         }
         if (choice.send) {
             AppOption("Esconder o conteúdo", choice.hide) { onChange(choice.copy(hide = it)) }
-            AppOption("Fechar no computador fecha no celular", choice.interactive) { onChange(choice.copy(interactive = it)) }
+            AppOption("Fechar e responder pelo computador", choice.interactive) { onChange(choice.copy(interactive = it)) }
             AppOption("Aparecer no Não perturbe", choice.urgent) { onChange(choice.copy(urgent = it)) }
         }
     }

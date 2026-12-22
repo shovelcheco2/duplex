@@ -50,6 +50,14 @@ XML = f"""
     <method name="SetPaused"><arg type="b" name="paused" direction="in"/></method>
     <method name="SetPicturesDir"><arg type="s" name="path" direction="in"/></method>
     <method name="SetAutoAccept"><arg type="b" name="enabled" direction="in"/></method>
+    <method name="GetNotification">
+      <arg type="s" name="device_id" direction="in"/><arg type="s" name="key" direction="in"/>
+      <arg type="a{{sv}}" direction="out"/>
+    </method>
+    <method name="ReplyNotification">
+      <arg type="s" name="device_id" direction="in"/><arg type="s" name="key" direction="in"/>
+      <arg type="s" name="text" direction="in"/>
+    </method>
     <method name="SendClipboard">
       <arg type="s" name="text" direction="in"/><arg type="u" name="devices" direction="out"/>
     </method>
@@ -73,6 +81,13 @@ _CHANGED = {
     "transfer-changed": "transfers",
     "settings-changed": "state",
     "state-changed": "state",
+}
+
+
+_REPLY_FAILURES = {
+    "gone": ("Gone", "a notificação não está mais no celular"),
+    "offline": ("Offline", "o celular não está conectado"),
+    "timeout": ("Timeout", "o celular não respondeu"),
 }
 
 
@@ -248,6 +263,21 @@ class Ipc:
 
     async def _m_SendClipboard(self, text):
         return GLib.Variant("(u)", (await self.hub.send_clipboard(text),))
+
+    async def _m_GetNotification(self, device_id, key):
+        item = self.hub.notification(device_id, key)
+        if item is None:
+            raise KeyError(key)
+        device = self.hub.store.get(device_id)
+        return GLib.Variant("(a{sv})", (as_dict(
+            device=device.name if device else None, app=item.app, title=item.title, text=item.text,
+            replyable=item.replyable,
+        ),))
+
+    async def _m_ReplyNotification(self, device_id, key, text):
+        failure = await self.hub.reply_notification(device_id, key, text)
+        if failure is not None:
+            raise IpcError(*_REPLY_FAILURES.get(failure, ("Refused", "o app não aceitou a resposta")))
 
     async def _m_SetPaused(self, paused):
         await self.service.set_paused(paused)

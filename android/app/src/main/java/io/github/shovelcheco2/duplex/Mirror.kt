@@ -1,6 +1,8 @@
 package io.github.shovelcheco2.duplex
 
 import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +10,7 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -41,6 +44,7 @@ data class Mirrored(
     val urgent: Boolean,
     val dismissable: Boolean,
     val picture: Boolean,
+    val replyable: Boolean = false,
 )
 
 /** Decides whether a notification goes to the desktop and with what; null keeps it on the phone. */
@@ -52,6 +56,7 @@ fun mirrored(
     clearable: Boolean,
     title: CharSequence?,
     text: CharSequence?,
+    canReply: Boolean = false,
 ): Mirrored? {
     if (choice == null || !choice.send || ongoing || summary) return null
     val hidden = choice.hide || secret
@@ -62,6 +67,7 @@ fun mirrored(
         urgent = choice.urgent,
         dismissable = choice.interactive && clearable,
         picture = !hidden,
+        replyable = choice.interactive && canReply,
     )
 }
 
@@ -110,6 +116,7 @@ class MirrorService : NotificationListenerService() {
     // Android's notification key stays on the phone; the desktop only sees a random id. Main thread only.
     private val keys = HashMap<String, String>()
     private val dismissable = HashSet<String>()
+    private val replies = HashMap<String, Notification.Action>()
     private val appIcons = HashMap<String, String?>()
     private val worker = Executors.newSingleThreadExecutor()
 
@@ -143,6 +150,7 @@ class MirrorService : NotificationListenerService() {
             clearable = sbn.isClearable,
             title = extras.getCharSequence(Notification.EXTRA_TITLE),
             text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT),
+            canReply = replyAction(n) != null,
         )
         if (item == null) {
             removed(sbn.key)
@@ -150,8 +158,11 @@ class MirrorService : NotificationListenerService() {
         }
         val id = keys.getOrPut(sbn.key) { UUID.randomUUID().toString() }
         if (item.dismissable) dismissable.add(id) else dismissable.remove(id)
+        val reply = if (item.replyable) replyAction(n) else null
+        if (reply != null) replies[id] = reply else replies.remove(id)
+        val actions = listOfNotNull("dismiss".takeIf { item.dismissable }, "reply".takeIf { reply != null })
         val payload = JSONObject().put("key", id).put("app", item.app).put("urgent", item.urgent)
-            .put("actions", JSONArray(if (item.dismissable) listOf("dismiss") else emptyList<String>()))
+            .put("actions", JSONArray(actions))
         item.title?.let { payload.put("title", it) }
         item.text?.let { payload.put("text", it) }
         val pkg = sbn.packageName
@@ -185,6 +196,7 @@ class MirrorService : NotificationListenerService() {
     private fun removed(key: String) {
         val id = keys.remove(key) ?: return
         dismissable.remove(id)
+        replies.remove(id)
         val payload = JSONObject().put("key", id)
         worker.execute { connection.sendNotification("notification.removed", payload) }
     }
@@ -194,6 +206,30 @@ class MirrorService : NotificationListenerService() {
         val key = keys.entries.firstOrNull { it.value == id }?.key ?: return
         runCatching { cancelNotification(key) }
     }
+
+    /** Hands [text] to the app through its own reply action; null on success, else the protocol error code. */
+    fun reply(id: String, text: String): String? {
+        val action = replies[id] ?: return "gone"
+        val inputs = action.remoteInputs ?: return "gone"
+        val input = inputs.firstOrNull { it.allowFreeFormInput } ?: return "gone"
+        val intent = Intent()
+        RemoteInput.addResultsToIntent(arrayOf(input), intent, Bundle().apply { putCharSequence(input.resultKey, text) })
+        RemoteInput.setResultsSource(intent, RemoteInput.SOURCE_FREE_FORM_INPUT)
+        return try {
+            action.actionIntent.send(this, 0, intent)
+            null
+        } catch (_: PendingIntent.CanceledException) {
+            replies.remove(id)
+            "gone"
+        } catch (_: RuntimeException) {
+            "failed"
+        }
+    }
+
+    // Messaging apps put the reply on the notification itself; some only on the wearable extension.
+    private fun replyAction(n: Notification): Notification.Action? =
+        (n.actions.orEmpty().asSequence() + Notification.WearableExtender(n).actions.asSequence())
+            .firstOrNull { action -> action.actionIntent != null && action.remoteInputs?.any { it.allowFreeFormInput } == true }
 
     companion object {
         private const val EXTRA_APP_INFO = "android.appInfo"
