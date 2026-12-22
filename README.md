@@ -13,6 +13,8 @@ O envio acontece pelos menus que você já usa: Compartilhar no Android, clique 
 - Área de transferência comum: copie no computador e cole no celular, e o contrário
 - Compartilhar → Duplex em qualquer app do Android manda direto para o computador, sem abrir nada
 - Clique direito no Arquivos → **Enviar para** o celular
+- Vários computadores e celulares: pareou um aparelho novo com qualquer um, todos passam a conhecê-lo
+- Fora de casa pelo Tailscale, sem servidor nosso
 - Fotos e vídeos em Imagens/Duplex, nos dois lados, aceitos sem perguntar
 - O que o computador mandar com a tela do celular apagada chega quando ela acender
 - Bateria do celular na janela do computador
@@ -65,7 +67,8 @@ Detalhes em [docs/compatibility.md](docs/compatibility.md).
 - O celular fica conectado só com a tela acesa, para poupar bateria. O que chegar com a tela apagada espera no computador: a área de transferência por 10 minutos, arquivos, textos e links por 24 horas. Com o app fechado, o Android exige um aviso fixo de "Ficar conectado", que pode ser ocultado nas configurações de notificação.
 - O Android não deixa nenhum app ler o que você copia em segundo plano. Do celular para o computador, use o bloco **Enviar copiado** das configurações rápidas, o botão **Copiado** no app ou Compartilhar → Duplex.
 - Conteúdo que gerenciadores de senha marcam como senha não sai do computador.
-- Só funciona na rede local. Conexão de qualquer lugar está no planejamento.
+- Fora da rede local, só pelo Tailscale: com ele ligado nos aparelhos, o Duplex usa o endereço do Tailscale quando não acha o outro na rede.
+- Dois grupos não se juntam. Pareie um aparelho novo primeiro com um que já está no grupo; se ele for pareado antes com um computador que ainda não tem grupo, os dois formam um grupo separado.
 - Com firewall ligado, libere a porta 41730 para a sua rede, por exemplo: `sudo ufw allow from 192.168.0.0/16 to any port 41730 proto tcp`.
 
 ## Uso
@@ -73,6 +76,18 @@ Detalhes em [docs/compatibility.md](docs/compatibility.md).
 ### Parear
 
 No computador, abra o Duplex e clique em **Parear**. No celular, abra o Duplex, toque em **Escanear código** e confira o nome do computador. O computador pergunta se o aparelho é o seu; aceite só se for. Depois disso, não é preciso parear de novo, nem ao trocar de rede.
+
+### Vários aparelhos
+
+Os aparelhos que você pareia formam um grupo. Pareou um celular ou computador novo com qualquer aparelho do grupo, os outros passam a conhecê-lo, sem parear de novo:
+
+- Um celular fala com todos os computadores do grupo ao mesmo tempo. No app, os outros computadores aparecem embaixo do atual; tocar num deles mostra o dele. **Adicionar computador** pareia mais um.
+- O Compartilhar do Android tem um atalho para cada computador. O que vem de fora do app sem escolher computador vai para o que está em uso (o que você mexeu nos últimos 2 minutos, com a tela desbloqueada).
+- As notificações do celular aparecem com balão só no computador em uso; nos outros entram direto na lista. Fechar ou responder em qualquer um vale para todos.
+- Os computadores do grupo trocam texto, links, área de transferência e arquivos entre si, como com o celular. No Arquivos, **Enviar para** tem um item por aparelho; na janela, **ENVIAR PARA** aparece quando há mais de um.
+- Desparear um aparelho em qualquer lugar tira ele do grupo inteiro.
+
+Com o Tailscale ligado, o computador escuta também no endereço do Tailscale, e os outros aparelhos o alcançam por ele fora de casa.
 
 ### Enviar e receber
 
@@ -152,7 +167,8 @@ gdbus call --session -d io.github.shovelcheco2.Duplex.Service -o /io/github/shov
 
 ## Privacidade
 
-- Nada sai da rede local. Não há conta, servidor ou telemetria.
+- Nada sai dos seus aparelhos: tudo vai pela rede local ou pelo Tailscale. Não há conta, servidor ou telemetria.
+- Cada aparelho tem uma chave própria; a lista do grupo é assinada por quem admitiu cada aparelho, e um aparelho só aceita entrada de quem tem assinatura válida de um membro.
 - A conexão é TLS com o certificado do computador fixado no pareamento. O celular confere a identidade antes de mandar qualquer coisa, inclusive quando acha o computador num endereço novo.
 - O conteúdo de textos, links e arquivos não vai para o log.
 - Notificações espelhadas ficam só na memória do computador enquanto estão na tela; não vão para o disco nem para o log.
@@ -161,6 +177,8 @@ No computador, tudo fica em `~/.local/share/duplex/`:
 
 - `identity/`: certificado e chave TLS, legíveis só pelo seu usuário.
 - `devices.db`: aparelhos pareados (só o hash de cada credencial), o histórico e as preferências.
+- `group.json`: a lista assinada do grupo (chaves públicas, nomes e endereços).
+- `peers.json`: as credenciais que este computador recebeu dos outros computadores do grupo, legíveis só pelo seu usuário.
 
 No celular, a credencial fica cifrada com uma chave do Android Keystore e não entra no backup. O histórico do celular fica só na memória. **Limpar histórico** apaga a lista do aparelho em que foi usado, mas não os arquivos recebidos.
 
