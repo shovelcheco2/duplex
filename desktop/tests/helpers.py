@@ -5,6 +5,7 @@ import aiohttp
 from yarl import URL
 
 from duplex_service import client, protocol
+from duplex_service.group import Group, Signer
 from duplex_service.hub import Hub
 from duplex_service.identity import load_or_create
 from duplex_service.pairing import PairingInfo
@@ -23,14 +24,15 @@ class Approver:
 
 
 @contextlib.asynccontextmanager
-async def running(tmp_path, approver=None, label="a"):
+async def running(tmp_path, approver=None, label="a", group=False):
     identity = load_or_create(tmp_path / label / "identity")
     store = DeviceStore(tmp_path / label / "devices.db")
     # Never let a test write into the real Downloads or Pictures.
     for key in ("download_dir", "pictures_dir"):
         store.set_setting(key, str(tmp_path / label / key))
     store.set_setting("auto_accept", "0")
-    server = DuplexServer(identity, Hub(store, "Desktop"), approver or Approver())
+    shared = Group(tmp_path / label / "group.json", Signer(identity.key_path, identity.fingerprint)) if group else None
+    server = DuplexServer(identity, Hub(store, "Desktop", shared), approver or Approver())
     sock = bind("127.0.0.1", 0)
     port = sock.getsockname()[1]
     runner = await start(server, sock)

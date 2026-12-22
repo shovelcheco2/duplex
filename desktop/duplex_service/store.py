@@ -87,6 +87,9 @@ _MIGRATIONS = (
     "CREATE TABLE history_outbox ("
     "device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, item_id TEXT NOT NULL,"
     "PRIMARY KEY (device_id, item_id))",
+    # Group member id (SHA-256 of the device's public key) behind this pairing, once known.
+    "ALTER TABLE devices ADD COLUMN member TEXT;"
+    "CREATE UNIQUE INDEX devices_member ON devices(member)",
 )
 
 _FINAL = ", ".join(f"'{state}'" for state in sorted(FINAL_STATES))
@@ -160,6 +163,27 @@ class DeviceStore:
     def list(self) -> list[Device]:
         rows = self._db.execute(f"SELECT {_DEVICE_COLUMNS} FROM devices ORDER BY paired_at")
         return [_device(row) for row in rows]
+
+    def reissue(self, device_id: str) -> str:
+        """A new token for an existing pairing; the old one stops working."""
+        token = secrets.token_urlsafe(32)
+        with self._db:
+            self._db.execute("UPDATE devices SET token_hash = ? WHERE id = ?", (_hash(token), device_id))
+        return token
+
+    def set_member(self, device_id: str, member: str) -> None:
+        with self._db:
+            # A member is behind at most one pairing; an older pairing of the same device loses the link.
+            self._db.execute("UPDATE devices SET member = NULL WHERE member = ? AND id != ?", (member, device_id))
+            self._db.execute("UPDATE devices SET member = ? WHERE id = ?", (member, device_id))
+
+    def device_for_member(self, member: str) -> str | None:
+        row = self._db.execute("SELECT id FROM devices WHERE member = ?", (member,)).fetchone()
+        return None if row is None else row[0]
+
+    def members(self) -> dict[str, str]:
+        """Pairing id -> group member id, for pairings linked to the group."""
+        return dict(self._db.execute("SELECT id, member FROM devices WHERE member IS NOT NULL"))
 
     def remove(self, device_id: str) -> bool:
         with self._db:

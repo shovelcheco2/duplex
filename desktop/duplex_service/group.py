@@ -15,6 +15,8 @@ MAX_MEMBERS = 32
 MAX_REMOVALS = 64
 MAX_ADDRESSES = 4
 JOIN_WINDOW_MS = 5 * 60 * 1000
+# Each device signs with its own clock; an admission may carry a time a little before its signer's.
+CLOCK_SKEW_MS = 10 * 60 * 1000
 KINDS = ("phone", "computer")
 
 
@@ -128,9 +130,11 @@ class State:
         """Admitted by t, not removed between admission and t, and so was whoever admitted it.
 
         Depends only on the records, not on the order they arrived in, so every member agrees.
+        A removed device cannot backdate records to get around this: its pairings are revoked,
+        and records only travel over paired sessions.
         """
         member = self.members.get(mid)
-        if member is None or member.at > t or mid in seen:
+        if member is None or member.at > t + CLOCK_SKEW_MS or mid in seen:
             return False
         removal = self.removals.get(mid)
         if removal is not None and member.at <= removal.at <= t:
@@ -267,14 +271,9 @@ class Group:
     def id(self) -> str | None:
         return self.state.group if self.state.valid(self.signer.id) else None
 
-    def _at(self) -> int:
-        # Strictly increasing, so a new record always replaces the previous one.
-        return max(self._clock(), *(r.at + 1 for r in self._mine()), 0)
-
-    def _mine(self):
-        yield from (m for m in self.state.members.values() if m.by == self.signer.id)
-        yield from (p for p in self.state.profiles.values() if p.id == self.signer.id)
-        yield from (r for r in self.state.removals.values() if r.by == self.signer.id)
+    def _after(self, *records) -> int:
+        """Now, or just after the records a new one has to supersede if the clock went back."""
+        return max([self._clock(), *(r.at + 1 for r in records if r is not None)])
 
     def found(self, name: str, addresses: list[str]) -> None:
         state = State(self.signer.id)
@@ -290,7 +289,7 @@ class Group:
         mid = member_id(spki)
         if self.state.valid(mid):
             return self.state.members[mid]
-        draft = Member(mid, kind, key, pin, self.signer.id, self._at(), "")
+        draft = Member(mid, kind, key, pin, self.signer.id, self._after(self.state.removals.get(mid)), "")
         member = Member(**{**asdict(draft), "sig": self.signer.sign(draft.text(self.state.group))})
         if not self.state.merge([member], [], []):
             return None
@@ -301,7 +300,7 @@ class Group:
         current = self.state.profiles.get(self.signer.id)
         if self.id is None or (current and current.name == name and list(current.addresses) == addresses):
             return False
-        draft = Profile(self.signer.id, name, tuple(addresses[:MAX_ADDRESSES]), self._at(), "")
+        draft = Profile(self.signer.id, name, tuple(addresses[:MAX_ADDRESSES]), self._after(current), "")
         profile = Profile(draft.id, draft.name, draft.addresses, draft.at, self.signer.sign(draft.text(self.state.group)))
         self.state.profiles[profile.id] = profile
         self.save()
@@ -310,7 +309,7 @@ class Group:
     def remove(self, mid: str) -> bool:
         if self.id is None or not self.state.valid(mid):
             return False
-        draft = Removal(mid, self.signer.id, self._at(), "")
+        draft = Removal(mid, self.signer.id, self._after(self.state.members[mid], self.state.removals.get(mid)), "")
         removal = Removal(mid, draft.by, draft.at, self.signer.sign(draft.text(self.state.group)))
         self.state.removals[mid] = removal
         self.save()

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert", "notifications")
+CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert", "notifications", "group")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
@@ -233,6 +233,13 @@ def check_group_sync(payload: object) -> bool:
         and all(_check_member(m) for m in payload["members"])
         and all(_check_profile(p) for p in payload["profiles"])
         and all(_check_removal(r) for r in payload["removals"])
+    )
+
+
+def check_join(body: dict) -> bool:
+    return (
+        _member_id(body.get("group")) and _member_id(body.get("member"))
+        and _timestamp(body.get("at")) and _b64(body.get("sig"), 128)
     )
 
 

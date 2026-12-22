@@ -9,6 +9,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from . import protocol
+from .group import Group, member_id
 from .store import Activity, Device, DeviceStore, Transfer, now
 from .transfers import Transfers
 
@@ -75,9 +76,14 @@ def is_media(mime: str) -> bool:
 
 
 class Hub:
-    def __init__(self, store: DeviceStore, name: str):
+    def __init__(self, store: DeviceStore, name: str, group: Group | None = None):
         self.store = store
         self.name = name
+        self.group = group
+        # This computer's own addresses, for its group profile; set by the service.
+        self.addresses: Callable[[], list[str]] = list
+        # Group key each connected device announced in its hello.
+        self._keys: dict[str, str] = {}
         self._sessions: dict[str, web.WebSocketResponse] = {}
         # Offers sent but not yet acknowledged, re-sent when the device says hello again.
         self._outbox: dict[str, dict[str, str]] = {}
@@ -145,7 +151,9 @@ class Hub:
     def is_connected(self, device_id: str) -> bool:
         return device_id in self._sessions
 
-    async def revoke(self, device_id: str) -> bool:
+    async def revoke(self, device_id: str, spread: bool = False) -> bool:
+        """With spread, the device also leaves the group, so every member forgets it."""
+        member = self.store.members().get(device_id)
         self.transfers.forget_device(device_id)
         removed = self.store.remove(device_id)
         self._outbox.pop(device_id, None)
@@ -157,6 +165,8 @@ class Hub:
         if removed:
             log.info("pareamento %s removido", device_id)
             self.emit("devices-changed")
+        if spread and member and self.group is not None and self.group.remove(member):
+            await self._group_changed()
         return removed
 
     async def delete_history(self, ids: list[str]) -> None:
@@ -216,6 +226,7 @@ class Hub:
             if self._sessions.get(device.id) is ws:
                 del self._sessions[device.id]
                 self._capabilities.pop(device.id, None)
+                self._keys.pop(device.id, None)
                 self._forget_notifications(device.id)
                 self.store.touch(device.id)
                 self.emit("devices-changed")
@@ -230,13 +241,18 @@ class Hub:
         match msg.type:
             case "hello":
                 self._capabilities[device.id] = frozenset(msg.payload["capabilities"])
-                await ws.send_str(
-                    protocol.build("hello", {"name": self.name, "capabilities": list(protocol.CAPABILITIES)})
-                )
+                await self._group_hello(device, msg.payload)
+                await ws.send_str(protocol.build("hello", self._hello()))
+                if self._in_group(device.id):
+                    await ws.send_str(protocol.build("group.sync", self.group.state.payload()))
                 for pending in list(self._outbox.get(device.id, {}).values()):
                     await ws.send_str(pending)
                 await self._send_history_deletes(device.id)
                 await self._deliver_clipboard(device.id)
+            case "group.sync":
+                # Only from a paired device, so a computer without a group may take this one's.
+                if self.group is not None and self.group.receive(msg.payload, adopt=True):
+                    await self._group_changed()
             case "history.delete":
                 # Only this phone's own items: one paired phone cannot clear another's history.
                 if self.store.delete_history(msg.payload["ids"], device.id):
@@ -289,6 +305,70 @@ class Hub:
                 await self.transfers.on_message(device.id, msg)
             case _:
                 await ws.send_str(protocol.build("error", {"code": "unsupported_type", "re": msg.id}))
+
+    def _hello(self) -> dict:
+        caps = [c for c in protocol.CAPABILITIES if c != "group" or self.group is not None]
+        payload = {"name": self.name, "capabilities": caps}
+        if self.group is not None:
+            payload["key"] = self.group.signer.key
+            if self.group.id:
+                payload["group"] = self.group.id
+        return payload
+
+    def _in_group(self, device_id: str) -> bool:
+        return self.group is not None and self.group.id is not None and "group" in self._capabilities.get(device_id, ())
+
+    async def _group_hello(self, device: Device, payload: dict) -> None:
+        key = payload.get("key")
+        if self.group is None or key is None or "group" not in payload.get("capabilities", ()):
+            return
+        self._keys[device.id] = key
+        theirs = payload.get("group")
+        if self.group.id is None and theirs is None:
+            self.group.found(self.name, self.addresses())
+            log.info("grupo criado")
+        if self.group.id is not None and theirs in (None, self.group.id):
+            # Paired here, so trusted: admitted (again, if it had been removed).
+            before = self.group.state.payload()
+            member = self.group.admit("phone", key, None)
+            if member is not None:
+                self.store.set_member(device.id, member.id)
+                if self.group.state.payload() != before:
+                    await self._group_changed(skip=device.id)
+        # A device from a group while this computer has none sends a group.sync that admits it.
+
+    async def _group_changed(self, skip: str | None = None) -> None:
+        """Applies the group after it changed and passes it on to every connected member."""
+        group = self.group
+        if group.id is None and group.state.group is not None:
+            # This computer was removed: pairings that came from the group go with it.
+            log.info("este computador saiu do grupo")
+            gone = list(self.store.members())
+            group.leave()
+            for device_id in gone:
+                await self.revoke(device_id)
+            self.emit("group-changed")
+            return
+        for device_id, member in self.store.members().items():
+            if not group.state.valid(member):
+                await self.revoke(device_id)
+        for device_id, key in self._keys.items():
+            mid = member_id(base64.b64decode(key))
+            if group.state.valid(mid) and self.store.members().get(device_id) != mid:
+                self.store.set_member(device_id, mid)
+        raw = protocol.build("group.sync", group.state.payload())
+        for device_id in list(self._sessions):
+            if device_id != skip and self._in_group(device_id):
+                await self._deliver(device_id, raw)
+        self.emit("group-changed")
+
+    async def group_updated(self) -> None:
+        await self._group_changed()
+
+    async def update_profile(self) -> None:
+        """Name or addresses changed; the other members learn the new ones."""
+        if self.group is not None and self.group.set_profile(self.name, self.addresses()):
+            await self._group_changed()
 
     def _answered(self, device_id: str, message_id: str | None, code: str | None) -> bool:
         pending = self._replies.get(message_id) if message_id else None

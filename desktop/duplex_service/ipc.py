@@ -223,7 +223,7 @@ class Ipc:
         self.service.answer_pairing(request_id, accept)
 
     async def _m_Revoke(self, device_id):
-        if not await self.hub.revoke(device_id):
+        if not await self.hub.revoke(device_id, spread=True):
             raise KeyError(device_id)
 
     async def _m_SendText(self, device_id, text):
