@@ -253,8 +253,7 @@ class Notifier:
                 self._dismissable.pop(notification_id, None)
 
         actions = {"reply": ("Responder", f"reply:{data.device_id}:{data.key}")} if data.replyable else {}
-        # The banner shows on the computer in use; the others put it straight in the list.
-        quiet = not self.hub.active and self.hub.another_active()
+        quiet = self._elsewhere()
         self._show(summary, body, actions, replaces=replaces, on_shown=shown, urgent=data.urgent and not quiet,
                    pixels=image_data(data.icon) if data.icon else None, quiet=quiet)
 
@@ -284,7 +283,9 @@ class Notifier:
         def shown(notification_id: int) -> None:
             self._battery[data.device_id] = notification_id
 
-        self._show(summary, body, {}, replaces=self._battery.get(data.device_id, 0), on_shown=shown, urgent=data.urgent)
+        quiet = self._elsewhere()
+        self._show(summary, body, {}, replaces=self._battery.get(data.device_id, 0), on_shown=shown,
+                   urgent=data.urgent and not quiet, quiet=quiet)
 
     def _show(
         self,
@@ -345,6 +346,10 @@ class Notifier:
 
         self.connection.call(NAME, PATH, NAME, "Notify", params, GLib.VariantType("(u)"),
                              Gio.DBusCallFlags.NONE, 5000, None, done)
+
+    def _elsewhere(self) -> bool:
+        """The banner shows on the computer in use; the others put it straight in the list."""
+        return not self.hub.active and self.hub.another_active()
 
     def _do_not_disturb(self) -> bool:
         return self._settings is not None and not self._settings.get_boolean("show-banners")

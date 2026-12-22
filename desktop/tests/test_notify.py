@@ -167,7 +167,7 @@ def test_battery_alert_replaces_and_then_withdraws_its_notification(monkeypatch)
     notifier = notify.Notifier(FakeHub(), Connection())
     shown = []
 
-    def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False):
+    def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False, quiet=False):
         shown.append((summary, body, replaces, urgent))
         on_shown(7)
 
