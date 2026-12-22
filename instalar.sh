@@ -15,7 +15,7 @@ nautilus_script="$prefix/nautilus/scripts/Enviar com Duplex"
 set_extension_enabled() {
     command -v gsettings >/dev/null || return 0
     local list
-    list=$(python3 - "$1" "$extension_uuid" "$(gsettings get org.gnome.shell enabled-extensions)" <<'PY'
+    list=$(/usr/bin/python3 - "$1" "$extension_uuid" "$(gsettings get org.gnome.shell enabled-extensions)" <<'PY'
 import ast, sys
 mode, uuid, cur = sys.argv[1], sys.argv[2], sys.argv[3].removeprefix("@as ")
 print([u for u in ast.literal_eval(cur) if u != uuid] + ([uuid] if mode == "on" else []))
@@ -48,11 +48,11 @@ if [ "${1:-}" = "--remover" ]; then
     exit 0
 fi
 
-python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")' 2>/dev/null || {
+/usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")' 2>/dev/null || {
     echo "Faltam GTK 4 e libadwaita para Python. No Ubuntu: sudo apt install python3-gi gir1.2-adw-1" >&2
     exit 1
 }
-python3 -c 'import venv, ensurepip' 2>/dev/null || {
+/usr/bin/python3 -c 'import venv, ensurepip' 2>/dev/null || {
     echo "Falta o módulo venv do Python. No Ubuntu: sudo apt install python3-venv" >&2
     exit 1
 }
@@ -72,7 +72,7 @@ mkdir -p "$lib" "$bin" "$units" "$prefix/dbus-1/services" "$prefix/applications"
 cp -r "$source_dir/desktop/duplex_service" "$source_dir/desktop/duplex_ui" "$lib/"
 find "$lib" -name __pycache__ -prune -exec rm -rf {} +
 # System site packages give the venv PyGObject and GTK; pip adds what Ubuntu does not ship by default.
-python3 -m venv --system-site-packages "$lib/venv"
+/usr/bin/python3 -m venv --system-site-packages "$lib/venv"
 "$lib/venv/bin/pip" install --quiet --disable-pip-version-check "aiohttp>=3.9" "cryptography>=41" "qrcode>=7"
 
 for name in duplex:duplex_ui duplex-service:duplex_service; do
