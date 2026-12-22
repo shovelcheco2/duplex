@@ -226,7 +226,15 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
             onDismissRequest = { confirmUnpair = false },
             containerColor = Console.raised,
             title = { Text("Desparear de ${credential?.serverName.orEmpty()}?") },
-            text = { Text("O computador esquece este celular. Para usar de novo, será preciso parear outra vez. Os outros computadores continuam pareados.") },
+            text = {
+                Text(
+                    if (model.connection.selectedInGroup()) {
+                        "O computador sai do grupo: deixa de falar com este celular e com os outros aparelhos. Para usar de novo, será preciso parear outra vez."
+                    } else {
+                        "O computador esquece este celular. Para usar de novo, será preciso parear outra vez."
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnpair = false

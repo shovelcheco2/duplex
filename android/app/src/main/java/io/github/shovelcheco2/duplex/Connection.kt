@@ -361,6 +361,12 @@ class Connection(private val app: Application) {
         refresh()
     }
 
+    /** Whether the selected computer is in this phone's group, so unpairing takes it out for everyone. */
+    fun selectedInGroup(): Boolean {
+        val cred = selected.value?.cred ?: return false
+        return membership.id != null && membership.computerFor(cred.fingerprint) != null
+    }
+
     /** Also removes the computer from the group, so the other phones forget it too. */
     suspend fun unpair() {
         val current = requirePeer()
