@@ -21,7 +21,7 @@ PREVIEW = 120
 # Files of one share arrive one after another; they become a single notification.
 BATCH_MS = 1500
 # GNOME keeps a critical banner until it is clicked; urgent ones step down to normal after this.
-BANNER_MS = 4000
+BANNER_MS = 6000
 MAX_ICON_SIDE = 256
 
 
