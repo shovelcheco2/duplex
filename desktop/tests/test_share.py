@@ -151,3 +151,19 @@ def test_files_text_and_link_reach_the_phone(tmp_path, bus):  # noqa: F811
             await service.stop()
 
     run_glib(scenario())
+
+
+def test_send_expands_folders_without_hidden_files_or_links(tmp_path):
+    from duplex_service.__main__ import expand
+
+    folder = tmp_path / "Viagem"
+    (folder / "dia 2").mkdir(parents=True)
+    (folder / ".cache").mkdir()
+    (folder / "a.jpg").write_bytes(b"a")
+    (folder / "dia 2" / "b.jpg").write_bytes(b"b")
+    (folder / ".oculto").write_bytes(b"x")
+    (folder / ".cache" / "c.jpg").write_bytes(b"c")
+    (folder / "atalho.jpg").symlink_to(folder / "a.jpg")
+    loose = tmp_path / "solto.pdf"
+    loose.write_bytes(b"p")
+    assert expand([str(folder), str(loose)]) == [folder / "a.jpg", folder / "dia 2" / "b.jpg", loose]

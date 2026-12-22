@@ -93,7 +93,7 @@ Com o Tailscale ligado, o computador escuta também no endereço do Tailscale, e
 
 - **Copiar e colar:** copiou no computador, cola no celular. No celular, copie e toque em **Enviar copiado** nas configurações rápidas (adicione o bloco pelo lápis do painel). Texto ou link compartilhado também cai na área de transferência do computador.
 - **Do celular:** em qualquer app, Compartilhar → **Duplex**. O atalho com o nome do computador aparece na linha de cima.
-- **Do computador:** clique direito no arquivo → **Enviar para** o celular, ou **Arquivo**, **Texto** e **Link** na janela.
+- **Do computador:** clique direito no arquivo ou na pasta → **Enviar para** o celular, ou **Arquivo**, **Texto** e **Link** na janela. Uma pasta vai como os arquivos que tem dentro (até 500, sem os ocultos).
 - **Onde fica:** fotos e vídeos vão para Imagens/Duplex, e o resto para Downloads (no celular, Downloads/Duplex). As pastas do computador se mudam nas Preferências. Um arquivo nunca substitui outro com o mesmo nome: o Duplex acrescenta um número.
 
 Várias fotos de uma vez viram uma só notificação no computador, com **Mostrar na pasta**.

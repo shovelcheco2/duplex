@@ -23,7 +23,7 @@ def _phones() -> list[dict]:
 
 class DuplexMenu(GObject.GObject, Nautilus.MenuProvider):
     def get_file_items(self, files):
-        paths = [f.get_location().get_path() for f in files if not f.is_directory()]
+        paths = [f.get_location().get_path() for f in files]
         if not paths or None in paths:
             return []
         phones = _phones()

@@ -152,6 +152,28 @@ def _send_file(args) -> None:
     print(f"Oferta enviada ({transfer_id}).")
 
 
+MAX_FOLDER_FILES = 500
+
+
+def expand(paths: list[str]) -> list[Path]:
+    """Files as given; a folder becomes the files inside it, without hidden ones or links."""
+    files: list[Path] = []
+    for raw in paths:
+        path = Path(raw).resolve()
+        if not path.is_dir():
+            files.append(path)
+            continue
+        for root, dirs, names in os.walk(path):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for name in sorted(names):
+                item = Path(root) / name
+                if not name.startswith(".") and item.is_file() and not item.is_symlink():
+                    files.append(item)
+        if len(files) > MAX_FOLDER_FILES:
+            sys.exit(f"Erro: a pasta tem mais de {MAX_FOLDER_FILES} arquivos")
+    return files
+
+
 def _send(args) -> None:
     proxy = _bus()
     (devices,) = _call(proxy, "ListDevices")
@@ -163,9 +185,12 @@ def _send(args) -> None:
             sys.exit(f"Erro: nenhum celular pareado chamado {args.to}")
     else:
         target = next((d for d in devices if d["connected"]), devices[0])
-    for path in args.paths:
-        _call(proxy, "SendFile", "ss", target["id"], str(Path(path).resolve()), timeout=600_000)
-    print(f"Enviando {len(args.paths)} arquivo(s) para {target['name']}.")
+    files = expand(args.paths)
+    if not files:
+        sys.exit("Erro: nenhum arquivo para enviar")
+    for path in files:
+        _call(proxy, "SendFile", "ss", target["id"], str(path), timeout=600_000)
+    print(f"Enviando {len(files)} arquivo(s) para {target['name']}.")
 
 
 def _clip(args) -> None:
