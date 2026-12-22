@@ -348,8 +348,14 @@ class Connection(private val app: Application) {
     /** Also removes the computer from the group, so the other phones forget it too. */
     suspend fun unpair() {
         val current = requirePeer()
-        membership.computerFor(current.cred.fingerprint)?.let { membership.remove(it.id) }?.let(::spread)
-        runCatching { current.phone.unpair() }
+        val removal = membership.computerFor(current.cred.fingerprint)?.let { membership.remove(it.id) }
+        if (removal == null) {
+            current.phone.unpair()
+        } else {
+            spread(removal)
+            // The removal reaches that computer through the group even if it is off now.
+            runCatching { current.phone.unpair() }
+        }
         drop(current, null)
     }
 
