@@ -17,7 +17,7 @@ O envio acontece pelos menus que você já usa: Compartilhar no Android, clique 
 - O que o computador mandar com a tela do celular apagada chega quando ela acender
 - Bateria do celular na janela do computador
 - Aviso no computador quando a bateria do celular fica baixa ou termina de carregar
-- Opcional: notificações dos apps escolhidos aparecem no computador, com a foto do contato; fechar de um lado fecha do outro
+- Opcional: notificações dos apps escolhidos aparecem no computador, com a foto do contato; fechar de um lado fecha do outro e dá para responder pelo computador
 - Histórico guardado nos dois lados; apagar um item de um lado apaga do outro
 - Opcional: links e arquivos mandados do celular abrem sozinhos no computador
 - Opcional: bloco nas configurações rápidas do Android que mostra a conexão e reconecta com um toque
@@ -104,6 +104,8 @@ Desligado por padrão. Ligar **Ajustes → Notificações no computador** abre a
 | Esconder o conteúdo | O computador mostra só "Nova notificação" e o ícone do app, sem título, texto ou foto |
 | Fechar e responder pelo computador | Fechar no computador fecha no celular, e o botão **Responder** aparece nos apps que aceitam resposta. Desligada, a notificação no computador é só para ver |
 | Aparecer no Não perturbe | Com o Não perturbe do GNOME ligado, a notificação aparece no topo por alguns segundos e depois fica na lista |
+
+**Responder** abre uma janela pequena com a mensagem: Enter envia, Shift+Enter quebra a linha e Esc cancela. A resposta vai pelo próprio campo de resposta da notificação no celular, e a janela só fecha quando o celular confirma; se não der, ela avisa o motivo e mantém o texto.
 
 Abrir ou dispensar a notificação no celular tira ela do computador. Notificações fixas (música, download, "Ficar conectado") não vão. As que o app marca como secretas aparecem sempre como "Nova notificação".
 
