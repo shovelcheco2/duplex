@@ -61,6 +61,14 @@ async def pair(info: PairingInfo, device_name: str) -> Credential:
     return Credential(info.host, info.port, info.fingerprint, data["device_id"], data["token"], data["server_name"])
 
 
+# The computer may push presence or group.sync around the hello; a ping only waits for its answers.
+async def _expect(ws, kind: str) -> protocol.Message:
+    while True:
+        msg = await _receive(ws)
+        if msg.type in (kind, "error") or msg.type not in ("presence", "group.sync", "device.status"):
+            return msg
+
+
 async def _receive(ws: aiohttp.ClientWebSocketResponse) -> protocol.Message:
     msg = await ws.receive()
     if msg.type != aiohttp.WSMsgType.TEXT:
@@ -84,14 +92,14 @@ async def ping(cred: Credential, device_name: str) -> tuple[str, float]:
             await ws.send_str(
                 protocol.build("hello", {"name": device_name, "capabilities": list(protocol.CAPABILITIES)})
             )
-            hello = await _receive(ws)
+            hello = await _expect(ws, "hello")
             if hello.type != "hello":
                 raise ClientError(f"resposta inesperada: {hello.type}")
             ping_msg = protocol.build("ping", {})
             ping_id = json.loads(ping_msg)["id"]
             started = time.perf_counter()
             await ws.send_str(ping_msg)
-            pong = await _receive(ws)
+            pong = await _expect(ws, "pong")
             elapsed = time.perf_counter() - started
             if pong.type != "pong" or pong.payload["re"] != ping_id:
                 raise ClientError(f"resposta inesperada: {pong.type}")

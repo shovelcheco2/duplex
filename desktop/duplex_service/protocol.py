@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert", "notifications", "group")
+CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert", "notifications", "group", "presence")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
@@ -328,6 +328,7 @@ _PAYLOAD_CHECKS = {
     "notification.posted": _check_notification,
     "notification.removed": lambda p: p.keys() == {"key"} and is_uuid(p["key"]),
     "group.sync": check_group_sync,
+    "presence": lambda p: p.keys() == {"active"} and isinstance(p["active"], bool),
     "notification.reply": lambda p: p.keys() == {"key", "text"} and is_uuid(p["key"]) and _body(p["text"], 2000),
 }
 

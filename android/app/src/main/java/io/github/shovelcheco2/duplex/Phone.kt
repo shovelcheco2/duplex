@@ -147,6 +147,10 @@ class Phone(
         private set
     @Volatile private var serverGroups = false
 
+    /** Whether someone is using that computer, as it last said; true until it says otherwise. */
+    private val _active = MutableStateFlow(true)
+    val active: StateFlow<Boolean> = _active.asStateFlow()
+
     // Starts at the paired address; discovery may move it when the computer's IP changes.
     @Volatile private var address = Address(credential.host, credential.port)
     @Volatile private var moved = false
@@ -339,6 +343,7 @@ class Phone(
             "ping" -> ws.send(Protocol.build("pong", JSONObject().put("re", msg.id)))
             "notification.removed" -> _events.tryEmit(PhoneEvent.NotificationDismissed(msg.payload.getString("key")))
             "group.sync" -> if (serverGroups) _events.tryEmit(PhoneEvent.GroupSync(msg.payload))
+            "presence" -> _active.value = msg.payload.getBoolean("active")
             "notification.reply" -> {
                 val re = msg.id
                 val respond = { code: String? ->

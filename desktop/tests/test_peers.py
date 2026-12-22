@@ -76,3 +76,34 @@ def test_two_computers_of_a_group_link_up_and_exchange(tmp_path):
             await until("ligação desfeita", lambda: a.hub.peers.link(b.hub.group.signer.id) is None)
 
     run(scenario())
+
+
+def test_presence_reaches_phones_and_the_other_computer(tmp_path):
+    async def scenario():
+        async with running(tmp_path, label="a", group=True, name="Casa") as (a, port_a), \
+                running(tmp_path, label="b", group=True, name="Notebook") as (b, port_b):
+            phone = Phone()
+            state = await phone_joins(a, port_a, phone)
+            group_id = a.hub.group.id
+            cred_b = await paired(b, port_b)
+            async with connected(port_b, cred_b) as ws:
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": ["group", "presence"], "key": phone.public, "group": group_id}))
+                await receive(ws)
+                signer = b.hub.group.signer
+                draft = Member(signer.id, "computer", signer.key, signer.pin, phone.id, now_ms(), "")
+                admission = Member(**{**draft.__dict__, "sig": phone.sign(draft.text(group_id))})
+                await ws.send_str(protocol.build("group.sync", state | {"members": state["members"] + [admission.to_dict()]}))
+                await until("computadores ligados", lambda: a.hub.devices() and any(
+                    v.connected for v in a.hub.devices() if a.hub.computer_member(v.device.id)))
+                await until("presença inicial", lambda: b.hub.another_active())
+                await a.hub.set_active(False)
+                await until("A fora de uso chega a B", lambda: not b.hub.another_active())
+                await b.hub.set_active(False)
+                seen = []
+                while True:
+                    msg = await receive(ws)
+                    seen.append(msg.type)
+                    if msg.type == "presence" and msg.payload == {"active": False}:
+                        break
+
+    run(scenario())

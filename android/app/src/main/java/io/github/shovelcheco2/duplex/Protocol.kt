@@ -15,7 +15,7 @@ object Protocol {
     const val MAX_HISTORY_IDS = 1000
     const val MAX_ICON_LENGTH = 40_000
     val BATTERY_ALERTS = setOf("low", "full")
-    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications", "group")
+    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications", "group", "presence")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
     val RESULT_CODES = setOf("bad_hash", "bad_size", "io_error", "cancelled")
 
@@ -227,6 +227,7 @@ object Protocol {
         },
         "ping" to { p -> p.length() == 0 },
         "group.sync" to ::isGroupSync,
+        "presence" to { p -> p.keySet() == setOf("active") && p.opt("active") is Boolean },
         "pong" to { p -> p.keySet() == setOf("re") && isUuid(p.get("re")) },
         "ack" to { p -> p.keySet() == setOf("re") && isUuid(p.get("re")) },
         "error" to { p ->

@@ -12,6 +12,12 @@ from duplex_service.store import Transfer
 
 
 class FakeHub:
+    active = True
+
+    @staticmethod
+    def another_active():
+        return False
+
     class store:
         phones: list = []
 
@@ -199,7 +205,8 @@ class MirrorSetup:
         self.notifier = notify.Notifier(Hub(), Connection())
         self.next_id = 40
 
-        def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False, pixels=None):
+        def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False, pixels=None, quiet=False):
+            self.quiet = quiet
             self.shown.append((summary, body, replaces, urgent))
             self.actions = actions
             on_shown(replaces or self.allocate())
@@ -386,3 +393,15 @@ def test_mirrored_title_names_the_phone_only_with_several(monkeypatch):
     monkeypatch.setattr(FakeHub.store, "phones", [SimpleNamespace(id="dev", name="POCO"), SimpleNamespace(id="b", name="Flip")])
     setup.post("k2")
     assert setup.shown[-1][0] == "WhatsApp: Maria · POCO"
+
+
+def test_mirrored_notification_is_quiet_while_another_computer_is_in_use(monkeypatch):
+    setup = MirrorSetup(monkeypatch)
+    setup.post("k1")
+    assert setup.quiet is False
+    monkeypatch.setattr(setup.notifier.hub, "active", False, raising=False)
+    setup.post("k2")
+    assert setup.quiet is False
+    monkeypatch.setattr(setup.notifier.hub, "another_active", lambda: True, raising=False)
+    setup.post("k3", urgent=True)
+    assert setup.quiet is True and setup.shown[-1][3] is False

@@ -87,6 +87,9 @@ class Hub:
         self._keys: dict[str, str] = {}
         # Outgoing links to the other computers of the group; set by the service.
         self.peers: Peers | None = None
+        # Whether someone is using this computer, and what the other computers said about themselves.
+        self.active = True
+        self._presence: dict[str, bool] = {}
         self._sessions: dict[str, web.WebSocketResponse] = {}
         # Offers sent but not yet acknowledged, re-sent when the device says hello again.
         self._outbox: dict[str, dict[str, str]] = {}
@@ -213,6 +216,11 @@ class Hub:
             self._history_sent[protocol.parse(raw).id] = (device_id, ids)
             await self._deliver(device_id, raw)
 
+    async def close_sessions(self) -> None:
+        """Ends every session, so stopping the server does not wait for devices to hang up."""
+        for ws in list(self._sessions.values()):
+            await ws.close(code=1001, message=b"shutdown")
+
     async def disconnect(self, device_id: str) -> None:
         ws = self._sessions.get(device_id)
         if ws is not None:
@@ -242,6 +250,8 @@ class Hub:
                 del self._sessions[device.id]
                 self._capabilities.pop(device.id, None)
                 self._keys.pop(device.id, None)
+                if self._presence.pop(device.id, None) is not None:
+                    self.emit("presence-changed")
                 self._forget_notifications(device.id)
                 self.store.touch(device.id)
                 self.emit("devices-changed")
@@ -261,6 +271,10 @@ class Hub:
                 if self._in_group(device.id):
                     await ws.send_str(protocol.build("group.sync", self.group.state.payload()))
                 await self._flush(device.id)
+            case "presence":
+                if self.computer_member(device.id) is not None:
+                    self._presence[device.id] = msg.payload["active"]
+                    self.emit("presence-changed")
             case "group.sync":
                 # Only from a paired device, so a computer without a group may take this one's.
                 if self.group is not None and self.group.receive(msg.payload, adopt=True):
@@ -512,7 +526,23 @@ class Hub:
         if not self.store.exists(device_id):
             raise KeyError(device_id)
 
+    def another_active(self) -> bool:
+        """Another computer of the group says someone is using it."""
+        return any(self._presence.get(d) for d in self._sessions)
+
+    async def set_active(self, active: bool) -> None:
+        if active == self.active:
+            return
+        self.active = active
+        for device_id in list(self.store.members()) + list(self._sessions):
+            await self._send_presence(device_id)
+
+    async def _send_presence(self, device_id: str) -> None:
+        if self.computer_member(device_id) is not None or "presence" in self._capabilities.get(device_id, ()):
+            await self._deliver(device_id, protocol.build("presence", {"active": self.active}))
+
     async def _flush(self, device_id: str) -> None:
+        await self._send_presence(device_id)
         for pending in list(self._outbox.get(device_id, {}).values()):
             await self._deliver(device_id, pending)
         await self._send_history_deletes(device_id)

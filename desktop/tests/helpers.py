@@ -49,6 +49,7 @@ async def running(tmp_path, approver=None, label="a", group=False, name="Desktop
     finally:
         if hub.peers is not None:
             await hub.peers.close()
+        await hub.close_sessions()
         await runner.cleanup()
         store.close()
 

@@ -253,8 +253,10 @@ class Notifier:
                 self._dismissable.pop(notification_id, None)
 
         actions = {"reply": ("Responder", f"reply:{data.device_id}:{data.key}")} if data.replyable else {}
-        self._show(summary, body, actions, replaces=replaces, on_shown=shown, urgent=data.urgent,
-                   pixels=image_data(data.icon) if data.icon else None)
+        # The banner shows on the computer in use; the others put it straight in the list.
+        quiet = not self.hub.active and self.hub.another_active()
+        self._show(summary, body, actions, replaces=replaces, on_shown=shown, urgent=data.urgent and not quiet,
+                   pixels=image_data(data.icon) if data.icon else None, quiet=quiet)
 
     def _unmirror(self, ref: tuple[str, str]) -> None:
         notification_id = self._mirrored.pop(ref, None)
@@ -294,6 +296,7 @@ class Notifier:
         on_shown: Callable[[int], None] | None = None,
         urgent: bool = False,
         pixels: GLib.Variant | None = None,
+        quiet: bool = False,
     ) -> None:
         flat = [x for key, (label, _target) in actions.items() for x in (key, label)]
         hints = {"desktop-entry": GLib.Variant("s", ICON)}
@@ -305,6 +308,9 @@ class Notifier:
         critical = urgent and self._do_not_disturb()
         if critical:
             hints["urgency"] = GLib.Variant("y", 2)
+        elif quiet:
+            # GNOME never shows a banner for low urgency.
+            hints["urgency"] = GLib.Variant("y", 0)
         params = GLib.Variant(
             "(susssasa{sv}i)", (APP_NAME, replaces, ICON, summary, _markup_escape(body), flat, hints, -1)
         )

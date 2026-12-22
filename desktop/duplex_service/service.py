@@ -98,6 +98,7 @@ class Service:
         if self._monitor is not None:
             self._monitor.cancel()
         await self.hub.peers.close()
+        await self.hub.close_sessions()
         await self._close_site()
         if self._runner is not None:
             await self._runner.cleanup()

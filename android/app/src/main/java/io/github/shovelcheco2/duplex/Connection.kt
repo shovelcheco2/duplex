@@ -64,16 +64,22 @@ fun summarize(computers: List<Pair<String, Link>>, selected: String?): Summary {
     return Summary(chosen.first, link)
 }
 
+/** One computer as the share sheet and the tiles see it. */
+data class Reach(val id: String, val link: Link, val inUse: Boolean = true)
+
 /**
- * Where a send goes: the computer asked for, else the selected one, else whichever is online now,
- * so sharing still works when the last used computer is off.
+ * Where a send from outside the app goes: the computer asked for, else the one in use, else the
+ * selected one, else whichever is online now, so sharing still works when the last used computer is off.
  */
-fun chooseTarget(requested: String?, selected: String?, links: List<Pair<String, Link>>): String? {
-    val ids = links.map { it.first }
+fun chooseTarget(requested: String?, selected: String?, computers: List<Reach>): String? {
+    val ids = computers.map { it.id }
     if (requested != null && requested in ids) return requested
+    val online = computers.filter { it.link == Link.Online }
+    // Only meaningful with several computers online: one is in use, the others are not.
+    online.singleOrNull { it.inUse }?.takeIf { online.size > 1 }?.let { return it.id }
     val preferred = selected?.takeIf { it in ids } ?: ids.firstOrNull() ?: return null
-    if (links.first { it.first == preferred }.second == Link.Online) return preferred
-    return links.firstOrNull { it.second == Link.Online }?.first ?: preferred
+    if (computers.first { it.id == preferred }.link == Link.Online) return preferred
+    return online.firstOrNull()?.id ?: preferred
 }
 
 private class Peer(val cred: Credential, val phone: Phone)
@@ -391,7 +397,8 @@ class Connection(private val app: Application) {
     /** The computer a send from outside the app would go to, or null when none is paired. */
     fun target(requested: String? = null): Credential? {
         val list = peers.value
-        val id = chooseTarget(requested, selected.value?.cred?.deviceId, list.map { it.cred.deviceId to it.phone.link.value })
+        val reach = list.map { Reach(it.cred.deviceId, it.phone.link.value, it.phone.active.value) }
+        val id = chooseTarget(requested, selected.value?.cred?.deviceId, reach)
         return list.firstOrNull { it.cred.deviceId == id }?.cred
     }
 

@@ -9,14 +9,26 @@ class ComputersTest {
 
     @Test
     fun targetPrefersRequestThenSelectedThenWhoeverIsOnline() {
-        val links = listOf("a" to off, "b" to on, "c" to off)
+        val links = listOf(Reach("a", off), Reach("b", on), Reach("c", off))
         assertEquals("c", chooseTarget("c", "a", links))
         assertEquals("b", chooseTarget(null, "a", links))
         assertEquals("b", chooseTarget(null, "b", links))
         assertEquals("b", chooseTarget("gone", "a", links))
-        assertEquals("a", chooseTarget(null, "a", listOf("a" to off, "c" to off)))
-        assertEquals("a", chooseTarget(null, "gone", listOf("a" to off)))
+        assertEquals("a", chooseTarget(null, "a", listOf(Reach("a", off), Reach("c", off))))
+        assertEquals("a", chooseTarget(null, "gone", listOf(Reach("a", off))))
         assertEquals(null, chooseTarget(null, null, emptyList()))
+    }
+
+    @Test
+    fun computerInUseWinsOnlyAmongSeveralOnline() {
+        val home = Reach("casa", on, inUse = true)
+        val laptop = Reach("note", on, inUse = false)
+        assertEquals("casa", chooseTarget(null, "note", listOf(home, laptop)))
+        assertEquals("note", chooseTarget("note", "casa", listOf(home, laptop)))
+        // Both in use, or none: the selected one decides.
+        assertEquals("note", chooseTarget(null, "note", listOf(home, laptop.copy(inUse = true))))
+        assertEquals("note", chooseTarget(null, "note", listOf(home.copy(inUse = false), laptop)))
+        assertEquals("note", chooseTarget(null, "note", listOf(home.copy(link = off), laptop)))
     }
 
     @Test
