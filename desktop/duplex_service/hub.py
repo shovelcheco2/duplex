@@ -365,8 +365,9 @@ class Hub:
             # Already a member, phone or computer: only link this pairing to it.
             self.store.set_member(device.id, mid)
             return
-        if self.group.id is not None and theirs in (None, self.group.id):
-            # Paired here, so trusted: admitted (again, if it had been removed).
+        if self.group.id is not None and theirs is None:
+            # Paired here and without a group, so trusted: admitted (again, if it had been removed).
+            # One that claims this group without a valid admission is not let back in this way.
             before = self.group.state.payload()
             member = self.group.admit("phone", key, None)
             if member is not None:

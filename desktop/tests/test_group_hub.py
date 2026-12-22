@@ -185,3 +185,22 @@ def test_computer_relays_between_two_phones_of_the_group(tmp_path):
                 assert answer.payload == {"code": "offline", "re": protocol.parse(lost).id}
 
     run(scenario())
+
+
+def test_device_claiming_the_group_without_admission_is_not_admitted(tmp_path):
+    async def scenario():
+        async with running(tmp_path, group=True) as (server, port):
+            first = Phone()
+            cred = await paired(server, port)
+            async with connected(port, cred) as ws:
+                await hello(ws, first)
+                await receive(ws)
+            group_id = server.hub.group.id
+            intruder = Phone()
+            cred_2 = await paired(server, port)
+            async with connected(port, cred_2) as ws:
+                await hello(ws, intruder, group_id)
+            assert not server.hub.group.state.valid(intruder.id)
+            assert cred_2.device_id not in server.store.members()
+
+    run(scenario())
