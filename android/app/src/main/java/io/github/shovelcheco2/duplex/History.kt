@@ -36,10 +36,6 @@ class HistoryFile(private val dir: File, deviceId: String) {
     }
 
     companion object {
-        fun deleteAll(dir: File) {
-            dir.listFiles { f -> f.name.startsWith("history-") }?.forEach { it.delete() }
-        }
-
         fun encode(h: SavedHistory): JSONObject = JSONObject()
             .put("v", 1)
             .put("activity", JSONArray(h.activity.take(HISTORY_LIMIT).map {

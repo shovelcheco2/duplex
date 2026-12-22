@@ -52,15 +52,12 @@ class CredentialStore(context: Context) {
         return migrated
     }
 
-    fun clear() {
-        prefs.edit().remove(PREF).remove(PREF_ALL).commit()
-    }
-
     private fun write(all: List<Credential>) {
         val json = JSONArray(all.map(::encode)).toString()
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
         val sealed = cipher.iv + cipher.doFinal(json.toByteArray())
-        prefs.edit().putString(PREF_ALL, Base64.getEncoder().encodeToString(sealed)).remove(PREF).commit()
+        // PREF stays as it was, so going back to 0.9 still finds the first pairing.
+        prefs.edit().putString(PREF_ALL, Base64.getEncoder().encodeToString(sealed)).commit()
     }
 
     private fun open(stored: String): String {
