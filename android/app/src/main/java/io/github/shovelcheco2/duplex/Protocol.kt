@@ -15,13 +15,66 @@ object Protocol {
     const val MAX_HISTORY_IDS = 1000
     const val MAX_ICON_LENGTH = 40_000
     val BATTERY_ALERTS = setOf("low", "full")
-    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications")
+    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications", "group")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
     val RESULT_CODES = setOf("bad_hash", "bad_size", "io_error", "cancelled")
 
     private val sha256 = Regex("[0-9a-f]{64}")
     private val mime = Regex("[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
     private val ipv6 = Regex("[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*")
+    private val memberIdPattern = Regex("[A-Za-z0-9_-]{43}")
+    private val base64Pattern = Regex("(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
+    private val addressPattern = Regex("(\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[0-9A-Fa-f:.]+\\]):(\\d{1,5})")
+
+    fun isMemberId(value: Any?) = value is String && memberIdPattern.matches(value)
+
+    fun isBase64(value: Any?, limit: Int) = value is String && value.length in 1..limit && base64Pattern.matches(value)
+
+    fun isTimestamp(value: Any?) = (value is Int && value >= 0) || (value is Long && value in 0 until (1L shl 53))
+
+    fun isGroupAddress(value: Any?): Boolean {
+        val match = (value as? String)?.let(addressPattern::matchEntire) ?: return false
+        val host = match.groupValues[1]
+        val port = match.groupValues[2].toInt()
+        val hostOk = if (host.startsWith("[")) ipv6.matches(host.trim('[', ']'))
+        else host.split('.').all { it.toInt() <= 255 }
+        return hostOk && port in 1..65535
+    }
+
+    private fun isMember(value: Any?): Boolean {
+        val m = value as? JSONObject ?: return false
+        val computer = m.opt("kind") == "computer"
+        val keys = setOf("id", "kind", "key", "by", "at", "sig") + (if (computer) setOf("pin") else emptySet())
+        return m.keySet() == keys && m.opt("kind") in setOf("phone", "computer") &&
+            isMemberId(m.opt("id")) && isMemberId(m.opt("by")) && (!computer || isMemberId(m.opt("pin"))) &&
+            isBase64(m.opt("key"), 256) && isBase64(m.opt("sig"), 128) && isTimestamp(m.opt("at"))
+    }
+
+    private fun isProfile(value: Any?): Boolean {
+        val p = value as? JSONObject ?: return false
+        val addresses = p.opt("addresses") as? JSONArray ?: return false
+        val list = (0 until addresses.length()).map { addresses.get(it) }
+        return p.keySet() == setOf("id", "name", "addresses", "at", "sig") &&
+            isMemberId(p.opt("id")) && validName(p.opt("name")) && isTimestamp(p.opt("at")) && isBase64(p.opt("sig"), 128) &&
+            list.size <= 4 && list.toSet().size == list.size && list.all(::isGroupAddress)
+    }
+
+    private fun isRemoval(value: Any?): Boolean {
+        val r = value as? JSONObject ?: return false
+        return r.keySet() == setOf("id", "by", "at", "sig") && isMemberId(r.opt("id")) && isMemberId(r.opt("by")) &&
+            isTimestamp(r.opt("at")) && isBase64(r.opt("sig"), 128)
+    }
+
+    private fun JSONArray.within(limit: Int, check: (Any?) -> Boolean) =
+        length() <= limit && (0 until length()).all { check(get(it)) }
+
+    fun isGroupSync(p: JSONObject): Boolean {
+        val members = p.opt("members") as? JSONArray ?: return false
+        val profiles = p.opt("profiles") as? JSONArray ?: return false
+        val removals = p.opt("removals") as? JSONArray ?: return false
+        return p.keySet() == setOf("group", "members", "profiles", "removals") && isMemberId(p.opt("group")) &&
+            members.within(32, ::isMember) && profiles.within(32, ::isProfile) && removals.within(64, ::isRemoval)
+    }
 
     private val envelopeKeys = setOf("v", "type", "id", "payload")
 
@@ -121,8 +174,12 @@ object Protocol {
             .put("payload", payload)
             .toString()
 
-    fun hello(name: String): String =
-        build("hello", JSONObject().put("name", name).put("capabilities", JSONArray(CAPABILITIES)))
+    fun hello(name: String, key: String? = null, group: String? = null): String {
+        val payload = JSONObject().put("name", name).put("capabilities", JSONArray(CAPABILITIES))
+        key?.let { payload.put("key", it) }
+        group?.let { payload.put("group", it) }
+        return build("hello", payload)
+    }
 
     fun parse(raw: String): Message {
         if (raw.toByteArray().size > MAX_MESSAGE_BYTES) throw Error("too_large")
@@ -161,12 +218,15 @@ object Protocol {
     private val payloadChecks: Map<String, (JSONObject) -> Boolean> = mapOf(
         "hello" to { p ->
             val caps = p.opt("capabilities") as? JSONArray
-            p.keySet() == setOf("name", "capabilities") &&
+            p.keySet() - setOf("key", "group") == setOf("name", "capabilities") &&
+                (!p.has("key") || isBase64(p.get("key"), 256)) &&
+                (!p.has("group") || isMemberId(p.get("group"))) &&
                 validName(p.get("name")) &&
                 caps != null && caps.length() <= 32 &&
                 (0 until caps.length()).all { (caps.get(it) as? String)?.length in 1..32 }
         },
         "ping" to { p -> p.length() == 0 },
+        "group.sync" to ::isGroupSync,
         "pong" to { p -> p.keySet() == setOf("re") && isUuid(p.get("re")) },
         "ack" to { p -> p.keySet() == setOf("re") && isUuid(p.get("re")) },
         "error" to { p ->
