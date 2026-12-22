@@ -24,11 +24,15 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,9 +50,36 @@ class DuplexApplication : Application() {
 
 val Context.connection: Connection get() = (applicationContext as DuplexApplication).connection
 
+/** What the tile, the service notification and the reconnect toast show for all computers together. */
+data class Summary(val label: String?, val link: Link)
+
+/** Online wins, then connecting; the label names the computers that are online, else the selected one. */
+fun summarize(computers: List<Pair<String, Link>>, selected: String?): Summary {
+    if (computers.isEmpty()) return Summary(null, Link.Offline)
+    val online = computers.filter { it.second == Link.Online }.map { it.first }
+    if (online.isNotEmpty()) return Summary(online.joinToString(", "), Link.Online)
+    val chosen = computers.firstOrNull { it.first == selected } ?: computers.first()
+    val link = if (computers.any { it.second == Link.Connecting }) Link.Connecting else chosen.second
+    return Summary(chosen.first, link)
+}
+
 /**
- * The single session with the paired computer, shared by the screen, the share sheet, the
- * quick settings tile and the background service.
+ * Where a send goes: the computer asked for, else the selected one, else whichever is online now,
+ * so sharing still works when the last used computer is off.
+ */
+fun chooseTarget(requested: String?, selected: String?, links: List<Pair<String, Link>>): String? {
+    val ids = links.map { it.first }
+    if (requested != null && requested in ids) return requested
+    val preferred = selected?.takeIf { it in ids } ?: ids.firstOrNull() ?: return null
+    if (links.first { it.first == preferred }.second == Link.Online) return preferred
+    return links.firstOrNull { it.second == Link.Online }?.first ?: preferred
+}
+
+private class Peer(val cred: Credential, val phone: Phone)
+
+/**
+ * The sessions with every paired computer, shared by the screen, the share sheet, the quick
+ * settings tiles and the background service. The screen follows the selected computer.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class Connection(private val app: Application) {
@@ -66,17 +97,41 @@ class Connection(private val app: Application) {
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
-    private val _credential = MutableStateFlow<Credential?>(null)
-    val credential: StateFlow<Credential?> = _credential.asStateFlow()
+    private val peers = MutableStateFlow<List<Peer>>(emptyList())
+    private val selectedId = MutableStateFlow(prefs.getString(SELECTED, null))
 
-    private val phone = MutableStateFlow<Phone?>(null)
+    private val selected: StateFlow<Peer?> = combine(peers, selectedId) { list, id ->
+        list.firstOrNull { it.cred.deviceId == id } ?: list.firstOrNull()
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    val link: StateFlow<Link> = phone.flatMapLatest { it?.link ?: flowOf(Link.Offline) }
+    val computers: StateFlow<List<Credential>> = peers.map { list -> list.map { it.cred } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    val credential: StateFlow<Credential?> = selected.map { it?.cred }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    val link: StateFlow<Link> = selected.flatMapLatest { it?.phone?.link ?: flowOf(Link.Offline) }
         .stateIn(scope, SharingStarted.Eagerly, Link.Offline)
-    val activity: StateFlow<List<Activity>> = phone.flatMapLatest { it?.activity ?: flowOf(emptyList()) }
+    val activity: StateFlow<List<Activity>> = selected.flatMapLatest { it?.phone?.activity ?: flowOf(emptyList()) }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
-    val transfers: StateFlow<List<TransferItem>> = phone.flatMapLatest { it?.transfers ?: flowOf(emptyList()) }
+    val transfers: StateFlow<List<TransferItem>> = selected.flatMapLatest { it?.phone?.transfers ?: flowOf(emptyList()) }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Device id -> link, for every computer. */
+    val links: StateFlow<Map<String, Link>> = peers.flatMapLatest { list ->
+        if (list.isEmpty()) flowOf(emptyMap())
+        else combine(list.map { p -> p.phone.link.map { p.cred.deviceId to it } }) { it.toMap() }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    val summary: StateFlow<Summary> = combine(peers, links, selected) { list, map, chosen ->
+        summarize(list.map { it.cred.serverName to (map[it.cred.deviceId] ?: Link.Offline) }, chosen?.cred?.serverName)
+    }.stateIn(scope, SharingStarted.Eagerly, Summary(null, Link.Offline))
+
+    private val moving: StateFlow<Boolean> = peers.flatMapLatest { list ->
+        if (list.isEmpty()) flowOf(false)
+        else combine(list.map { it.phone.transfers }) { all ->
+            all.any { items -> items.any { !it.state.finished && it.state != TransferState.OFFERED } }
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, false)
 
     private val _keepConnected = MutableStateFlow(prefs.getBoolean(KEEP_CONNECTED, true))
     val keepConnected: StateFlow<Boolean> = _keepConnected.asStateFlow()
@@ -100,7 +155,9 @@ class Connection(private val app: Application) {
         _mirrorNotifications.value = enabled
     }
 
-    fun sendNotification(type: String, payload: JSONObject) = phone.value?.sendNotification(type, payload) ?: false
+    /** Every connected computer gets the phone's notifications; true if at least one took it. */
+    fun sendNotification(type: String, payload: JSONObject): Boolean =
+        peers.value.map { it.phone.sendNotification(type, payload) }.any { it }
 
     private val _batteryUrgent = MutableStateFlow(prefs.getBoolean(BATTERY_URGENT, true))
     val batteryUrgent: StateFlow<Boolean> = _batteryUrgent.asStateFlow()
@@ -115,24 +172,28 @@ class Connection(private val app: Application) {
             ?.takeIf { Protocol.validName(it) }
             ?: Build.MODEL.take(Protocol.MAX_NAME_LENGTH)
 
-    val serverName: String? get() = _credential.value?.serverName
+    val serverName: String? get() = selected.value?.cred?.serverName
 
     fun load() {
         scope.launch {
-            val cred = withContext(Dispatchers.IO) { store.load() }
-            _credential.value = cred
-            cred?.let(::attach)
+            val all = withContext(Dispatchers.IO) { store.loadAll() }
+            peers.value = all.map(::peer)
+            Shortcuts.sync(app, all)
+            reportBattery()
             _loaded.value = true
             refresh()
         }
         scope.launch {
-            link.collect { if (it == Link.Revoked) drop("Este celular foi desconectado no computador.") }
+            peers.flatMapLatest { list ->
+                list.map { p -> p.phone.link.filter { it == Link.Revoked }.map { p } }.merge()
+            }.collect { drop(it, "${it.cred.serverName} desconectou este celular.") }
         }
         scope.launch {
-            phone.flatMapLatest { it?.events ?: emptyFlow() }.collect(::onEvent)
+            peers.flatMapLatest { list -> list.map { p -> p.phone.events.map { p to it } }.merge() }
+                .collect { (p, event) -> onEvent(p, event) }
         }
         scope.launch {
-            transfers.collect { refresh() }
+            moving.collect { refresh() }
         }
         // Connected only while the screen is on: what the computer sends meanwhile waits there,
         // and the phone sleeps without holding a connection or needing a battery exemption.
@@ -161,40 +222,42 @@ class Connection(private val app: Application) {
     private val discovery = Discovery(app)
 
     /** Saved only after the pinned connection opened at the new address. */
-    private suspend fun moveTo(cred: Credential, address: Address) {
-        if (_credential.value?.deviceId != cred.deviceId) return
-        val updated = cred.copy(host = address.host, port = address.port)
+    private suspend fun moveTo(deviceId: String, address: Address) {
+        val current = peers.value.firstOrNull { it.cred.deviceId == deviceId } ?: return
+        val updated = current.cred.copy(host = address.host, port = address.port)
         withContext(Dispatchers.IO) { store.save(updated) }
-        _credential.value = updated
+        peers.update { list -> list.map { if (it === current) Peer(updated, it.phone) else it } }
     }
 
-    private fun attach(cred: Credential) {
-        phone.value?.stop()
-        phone.value = Phone(
+    private fun peer(cred: Credential) = Peer(
+        cred,
+        Phone(
             cred, deviceName, sink, scope,
             autoAccept = { _autoAccept.value },
             openOnArrival = { _openOnComputer.value },
             locate = discovery::find,
-            onMoved = { address -> scope.launch { moveTo(cred, address) } },
+            onMoved = { address -> scope.launch { moveTo(cred.deviceId, address) } },
             history = HistoryFile(app.filesDir, cred.deviceId),
-        )
-        reportBattery()
-        Shortcuts.publish(app, cred.serverName)
-        refresh()
+        ),
+    )
+
+    fun select(deviceId: String) {
+        prefs.edit().putString(SELECTED, deviceId).apply()
+        selectedId.value = deviceId
     }
 
     /** Connected while the screen is open, while "keep connected" is on, or while a file is going out. */
     private var screenOn = app.getSystemService(PowerManager::class.java).isInteractive
 
     private fun refresh() {
-        val current = phone.value
-        val moving = transfers.value.any { !it.state.finished && it.state != TransferState.OFFERED }
-        val background = current != null && (_keepConnected.value || moving)
-        if (current != null && (visible > 0 || moving || (_keepConnected.value && screenOn))) {
+        val list = peers.value
+        val busy = moving.value
+        val background = list.isNotEmpty() && (_keepConnected.value || busy)
+        if (list.isNotEmpty() && (visible > 0 || busy || (_keepConnected.value && screenOn))) {
             battery.start()
-            current.start()
+            list.forEach { it.phone.start() }
         } else {
-            current?.stop()
+            list.forEach { it.phone.stop() }
             battery.stop()
         }
         if (background) ConnectionService.start(app) else ConnectionService.stop(app)
@@ -212,7 +275,7 @@ class Connection(private val app: Application) {
     }
 
     private fun reconnectIfDown() {
-        phone.value?.nudge()
+        peers.value.forEach { it.phone.nudge() }
     }
 
     fun setKeepConnected(enabled: Boolean) {
@@ -249,7 +312,7 @@ class Connection(private val app: Application) {
     private fun reportBattery() {
         val reading = lastReading ?: return
         val alert = if (_batteryAlerts.value) batteryAlert(reading) else null
-        phone.value?.updateStatus(reading.level, reading.charging, alert, _batteryUrgent.value)
+        peers.value.forEach { it.phone.updateStatus(reading.level, reading.charging, alert, _batteryUrgent.value) }
     }
 
     fun setOpenOnComputer(enabled: Boolean) {
@@ -258,54 +321,76 @@ class Connection(private val app: Application) {
     }
 
     fun retry() {
-        phone.value?.stop()
+        selected.value?.phone?.stop()
         refresh()
     }
 
+    /** A new computer joins the others and becomes the selected one; pairing again replaces the old entry. */
     suspend fun pair(info: PairingInfo) {
         val cred = withContext(Dispatchers.IO) { DuplexClient.pair(info, deviceName) }
         withContext(Dispatchers.IO) { store.save(cred) }
-        _credential.value = cred
-        attach(cred)
+        val replaced = peers.value.filter { it.cred.fingerprint.contentEquals(cred.fingerprint) }
+        replaced.forEach {
+            it.phone.stop()
+            HistoryFile(app.filesDir, it.cred.deviceId).delete()
+        }
+        peers.update { list -> list.filterNot { it in replaced } + peer(cred) }
+        select(cred.deviceId)
+        Shortcuts.sync(app, computers.value)
+        reportBattery()
+        refresh()
     }
 
     suspend fun unpair() {
-        requirePhone().unpair()
-        drop(null)
+        val current = requirePeer()
+        current.phone.unpair()
+        drop(current, null)
     }
 
-    fun forget() = drop(null)
+    fun forget() {
+        selected.value?.let { drop(it, null) }
+    }
 
-    private fun drop(message: String?) {
-        phone.value?.stop()
-        phone.value = null
-        battery.stop()
-        store.clear()
-        HistoryFile.deleteAll(app.filesDir)
-        _credential.value = null
-        Shortcuts.remove(app)
-        notifications.cancelAll()
+    private fun drop(gone: Peer, message: String?) {
+        if (gone !in peers.value) return
+        gone.phone.stop()
+        peers.update { list -> list - gone }
+        store.remove(gone.cred.deviceId)
+        HistoryFile(app.filesDir, gone.cred.deviceId).delete()
+        Shortcuts.sync(app, computers.value)
+        if (peers.value.isEmpty()) {
+            battery.stop()
+            notifications.cancelAll()
+        }
         refresh()
         message?.let(_messages::tryEmit)
     }
 
     suspend fun deleteHistory(ids: Collection<String>) {
-        phone.value?.deleteHistory(ids)
+        selected.value?.phone?.deleteHistory(ids)
     }
 
     suspend fun clearHistory() {
-        phone.value?.clearHistory()
+        selected.value?.phone?.clearHistory()
     }
 
-    private fun requirePhone(): Phone = phone.value ?: throw DuplexException("Nenhum computador pareado")
+    private fun requirePeer(): Peer = selected.value ?: throw DuplexException("Nenhum computador pareado")
 
-    /** Wakes the session up for a send started outside the app, then waits for the computer. */
-    private suspend fun online(): Phone {
-        val current = requirePhone()
+    /** The computer a send from outside the app would go to, or null when none is paired. */
+    fun target(requested: String? = null): Credential? {
+        val list = peers.value
+        val id = chooseTarget(requested, selected.value?.cred?.deviceId, list.map { it.cred.deviceId to it.phone.link.value })
+        return list.firstOrNull { it.cred.deviceId == id }?.cred
+    }
+
+    /** Wakes the session up for a send started outside the app, then waits for that computer. */
+    private suspend fun online(requested: String? = null): Phone {
+        val id = target(requested)?.deviceId ?: throw DuplexException("Nenhum computador pareado")
+        val current = peers.value.first { it.cred.deviceId == id }.phone
         battery.start()
         current.start()
-        withTimeoutOrNull(ONLINE_TIMEOUT_MS) { link.first { it == Link.Online || it == Link.Revoked } }
-        if (link.value != Link.Online) {
+        withTimeoutOrNull(ONLINE_TIMEOUT_MS) { current.link.first { it == Link.Online || it == Link.Revoked } }
+        if (current.link.value != Link.Online) {
             refresh()
             throw DuplexException("${current.serverName} não respondeu. Ele está ligado e na mesma rede?")
         }
@@ -313,49 +398,57 @@ class Connection(private val app: Application) {
     }
 
     /** Text shared from another app: a lone http(s) URL goes as a link, anything else as text. */
-    suspend fun sendShared(text: String) {
+    suspend fun sendShared(text: String, requested: String? = null) {
         val trimmed = text.trim()
-        val target = online()
+        val target = online(requested)
         if (Protocol.validUrl(trimmed)) target.sendLink(trimmed) else target.sendText(trimmed.take(Protocol.MAX_TEXT_LENGTH))
         refresh()
     }
 
-    suspend fun sendText(text: String) = online().sendText(text)
+    suspend fun sendText(text: String) = online(selected.value?.cred?.deviceId).sendText(text)
 
     suspend fun sendLink(url: String) {
         if (!Protocol.validUrl(url)) throw DuplexException("Use um link http ou https completo")
-        online().sendLink(url)
+        online(selected.value?.cred?.deviceId).sendLink(url)
     }
 
-    suspend fun sendClipboard(text: String) {
-        online().sendClipboard(text.take(Protocol.MAX_TEXT_LENGTH))
+    /** Returns the name of the computer it went to. */
+    suspend fun sendClipboard(text: String, requested: String? = null): String {
+        val target = online(requested)
+        target.sendClipboard(text.take(Protocol.MAX_TEXT_LENGTH))
         refresh()
+        return target.serverName
     }
 
-    suspend fun sendUris(uris: List<Uri>) {
-        val target = online()
+    suspend fun sendUris(uris: List<Uri>, requested: String? = null) {
+        val target = online(requested ?: selected.value?.cred?.deviceId)
         for (uri in uris) {
             val source = withContext(Dispatchers.IO) { UriSource.from(app.contentResolver, uri) }
             target.sendFile(source)
         }
     }
 
-    suspend fun accept(id: String) = requirePhone().accept(id)
+    // Transfer ids are UUIDs, so the computer holding one is found by looking.
+    private fun holder(transferId: String): Phone =
+        peers.value.firstOrNull { p -> p.phone.transfers.value.any { it.id == transferId } }?.phone ?: requirePeer().phone
 
-    suspend fun reject(id: String) = requirePhone().reject(id)
+    suspend fun accept(id: String) = holder(id).accept(id)
 
-    suspend fun cancel(id: String) = requirePhone().cancel(id)
+    suspend fun reject(id: String) = holder(id).reject(id)
 
-    private fun onEvent(event: PhoneEvent) {
+    suspend fun cancel(id: String) = holder(id).cancel(id)
+
+    private fun onEvent(from: Peer, event: PhoneEvent) {
+        val server = from.cred.serverName
         when (event) {
             is PhoneEvent.Clipboard -> copyToClipboard(app, event.text)
             is PhoneEvent.Received -> {
                 // Something sent from the computer is meant to be pasted here.
                 copyToClipboard(app, event.activity.content)
-                notifications.received(serverName.orEmpty(), event.activity)
+                notifications.received(server, event.activity)
             }
-            is PhoneEvent.FileOffered -> notifications.offered(serverName.orEmpty(), event.item)
-            is PhoneEvent.FileReceived -> notifications.fileReceived(serverName.orEmpty(), event.item)
+            is PhoneEvent.FileOffered -> notifications.offered(server, event.item)
+            is PhoneEvent.FileReceived -> notifications.fileReceived(server, event.item)
             is PhoneEvent.NotificationDismissed -> MirrorService.instance?.let { service ->
                 service.mainExecutor.execute { service.dismiss(event.key) }
             }
@@ -375,6 +468,7 @@ class Connection(private val app: Application) {
         private const val BATTERY_URGENT = "battery_urgent"
         private const val MIRROR_NOTIFICATIONS = "mirror_notifications"
         private const val BACKGROUND_TIP_DISMISSED = "background_tip_dismissed"
+        private const val SELECTED = "selected_computer"
         private const val ONLINE_TIMEOUT_MS = 8_000L
     }
 }

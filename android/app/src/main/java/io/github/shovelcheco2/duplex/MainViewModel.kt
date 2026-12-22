@@ -48,8 +48,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun sendLink(url: String) = act { connection.sendLink(url) }
 
     fun sendClipboard(text: String) = act {
-        connection.sendClipboard(text)
-        show("Pronto para colar no computador")
+        show("Pronto para colar em ${connection.sendClipboard(text)}")
     }
 
     fun sendUris(uris: List<Uri>) = launchBusy { connection.sendUris(uris) }

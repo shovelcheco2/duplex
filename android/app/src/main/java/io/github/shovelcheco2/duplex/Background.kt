@@ -44,14 +44,14 @@ class ConnectionService : Service() {
         val notifications = Notifications(this)
         startForeground(
             Notifications.CONNECTION_ID,
-            notifications.connection(connection.serverName, connection.link.value),
+            connection.summary.value.let { notifications.connection(it.label, it.link) },
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
         if (watcher == null) {
             val manager = getSystemService(NotificationManager::class.java)
             watcher = connection.scope.launch {
-                combine(connection.credential, connection.link) { cred, link -> cred?.serverName to link }
-                    .collect { (server, link) -> manager.notify(Notifications.CONNECTION_ID, notifications.connection(server, link)) }
+                connection.summary
+                    .collect { manager.notify(Notifications.CONNECTION_ID, notifications.connection(it.label, it.link)) }
             }
         }
         when (intent?.action) {
@@ -59,9 +59,10 @@ class ConnectionService : Service() {
             ACTION_SEND_FILES -> {
                 val clip = intent.clipData
                 val uris = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip!!.getItemAt(it).uri }
+                val target = intent.getStringExtra(EXTRA_TARGET)
                 connection.scope.launch {
                     try {
-                        connection.sendUris(uris)
+                        connection.sendUris(uris, target)
                     } catch (e: DuplexException) {
                         toast(this@ConnectionService, e.message ?: "Não foi possível enviar")
                     } catch (e: SecurityException) {
@@ -85,6 +86,7 @@ class ConnectionService : Service() {
     companion object {
         const val ACTION_STOP = "io.github.shovelcheco2.duplex.STOP"
         private const val ACTION_SEND_FILES = "io.github.shovelcheco2.duplex.SEND_FILES"
+        private const val EXTRA_TARGET = "target"
         private var running = false
 
         fun start(context: Context) {
@@ -99,12 +101,13 @@ class ConnectionService : Service() {
         }
 
         /** The read grant travels with this intent, so it outlives the share screen that received it. */
-        fun sendFiles(context: Context, uris: List<Uri>) {
+        fun sendFiles(context: Context, uris: List<Uri>, target: String?) {
             val clip = ClipData.newRawUri(null, uris.first())
             uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
             val intent = Intent(context, ConnectionService::class.java)
                 .setAction(ACTION_SEND_FILES)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .putExtra(EXTRA_TARGET, target)
             intent.clipData = clip
             if (launch(context, intent)) running = true
         }
@@ -166,26 +169,28 @@ class ShareActivity : ComponentActivity() {
         val connection = connection
         lifecycleScope.launch {
             connection.loaded.first { it }
-            val server = connection.serverName
-            if (server == null) {
+            val chosen = Shortcuts.deviceId(intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID))
+            val target = connection.target(chosen)
+            if (target == null) {
                 startActivity(Intent(this@ShareActivity, MainActivity::class.java))
                 toast(this@ShareActivity, "Pareie o celular com o computador primeiro")
                 finish()
                 return@launch
             }
-            Shortcuts.reportUsed(this@ShareActivity)
+            val server = target.serverName
+            Shortcuts.reportUsed(this@ShareActivity, target.deviceId)
             val uris = sharedUris(intent)
             val text = intent.getStringExtra(Intent.EXTRA_TEXT)
             when {
                 uris.isNotEmpty() -> {
-                    ConnectionService.sendFiles(this@ShareActivity, uris)
+                    ConnectionService.sendFiles(this@ShareActivity, uris, target.deviceId)
                     toast(this@ShareActivity, if (uris.size == 1) "Enviando para $server" else "Enviando ${uris.size} arquivos para $server")
                 }
                 !text.isNullOrBlank() -> {
                     val app = applicationContext
                     connection.scope.launch {
                         try {
-                            connection.sendShared(text)
+                            connection.sendShared(text, target.deviceId)
                             toast(app, "Enviado para $server")
                         } catch (e: DuplexException) {
                             toast(app, e.message ?: "Não foi possível enviar")
@@ -224,8 +229,8 @@ class ClipboardActivity : ComponentActivity() {
         } else {
             connection.scope.launch {
                 try {
-                    connection.sendClipboard(text)
-                    toast(app, "Pronto para colar em ${connection.serverName}")
+                    val server = connection.sendClipboard(text)
+                    toast(app, "Pronto para colar em $server")
                 } catch (e: DuplexException) {
                     toast(app, e.message ?: "Não foi possível enviar")
                 }
@@ -242,7 +247,7 @@ class ClipboardTileService : TileService() {
         super.onStartListening()
         val connection = connection
         watcher = connection.scope.launch {
-            combine(connection.credential, connection.link) { cred, link -> cred?.serverName to link }.collect { (server, link) ->
+            connection.summary.collect { (server, link) ->
                 val tile = qsTile ?: return@collect
                 tile.label = "Enviar copiado"
                 tile.subtitle = when {
@@ -285,7 +290,7 @@ class ReconnectActivity : ComponentActivity() {
             val app = applicationContext
             connection.scope.launch {
                 val server = connection.serverName ?: return@launch
-                val online = withTimeoutOrNull(10_000) { connection.link.first { it == Link.Online } } != null
+                val online = withTimeoutOrNull(10_000) { connection.summary.first { it.link == Link.Online } } != null
                 toast(app, if (online) "Conectado a $server" else "$server não encontrado na rede")
             }
             finish()
@@ -310,7 +315,8 @@ class ConnectionTileService : TileService() {
         super.onStartListening()
         val connection = connection
         watcher = connection.scope.launch {
-            combine(connection.credential, connection.link) { cred, link -> tileLook(cred?.serverName, link) }.collect { look ->
+            connection.summary.collect { (server, link) ->
+                val look = tileLook(server, link)
                 val tile = qsTile ?: return@collect
                 tile.label = getString(R.string.app_name)
                 tile.subtitle = look.subtitle
@@ -334,7 +340,7 @@ class ConnectionTileService : TileService() {
         super.onClick()
         val connection = connection
         // Without "keep connected" the link only lives while the app is open, so the tile opens it.
-        val target = if (connection.link.value == Link.Online || !connection.keepConnected.value) MainActivity::class.java
+        val target = if (connection.summary.value.link == Link.Online || !connection.keepConnected.value) MainActivity::class.java
         else ReconnectActivity::class.java
         val open = PendingIntent.getActivity(this, 0, Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         if (isLocked) unlockAndRun { startActivityAndCollapse(open) } else startActivityAndCollapse(open)
@@ -357,27 +363,35 @@ object ConnectionTile {
     }
 }
 
-/** A direct share target named after the computer, shown in the share sheet's top row. */
+/** One direct share target per computer, named after it, in the share sheet's top row. */
 object Shortcuts {
-    private const val ID = "computer"
+    private const val PREFIX = "computer:"
+    // The single target before 0.10.
+    private const val LEGACY = "computer"
     private const val CATEGORY = "io.github.shovelcheco2.duplex.category.SHARE_TARGET"
 
-    fun publish(context: Context, server: String) {
-        val shortcut = ShortcutInfoCompat.Builder(context, ID)
-            .setShortLabel(server.take(25))
-            .setLongLabel("Enviar para $server")
-            .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
-            .setIntent(Intent(Intent.ACTION_MAIN, null, context, MainActivity::class.java))
-            .setCategories(setOf(CATEGORY))
-            .setLongLived(true)
-            .build()
-        ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
+    fun deviceId(shortcutId: String?): String? = shortcutId?.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
+
+    fun sync(context: Context, computers: List<Credential>) {
+        val wanted = computers.map { PREFIX + it.deviceId }.toSet()
+        val stale = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }.filter { it !in wanted }
+        if (stale.isNotEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(context, stale)
+        for (cred in computers) {
+            val shortcut = ShortcutInfoCompat.Builder(context, PREFIX + cred.deviceId)
+                .setShortLabel(cred.serverName.take(25))
+                .setLongLabel("Enviar para ${cred.serverName}")
+                .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+                .setIntent(Intent(Intent.ACTION_MAIN, null, context, MainActivity::class.java))
+                .setCategories(setOf(CATEGORY))
+                .setLongLived(true)
+                .build()
+            ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
+        }
+        ShortcutManagerCompat.removeLongLivedShortcuts(context, listOf(LEGACY))
     }
 
     // The share sheet ranks direct-share targets by reported use.
-    fun reportUsed(context: Context) = ShortcutManagerCompat.reportShortcutUsed(context, ID)
-
-    fun remove(context: Context) = ShortcutManagerCompat.removeLongLivedShortcuts(context, listOf(ID))
+    fun reportUsed(context: Context, deviceId: String) = ShortcutManagerCompat.reportShortcutUsed(context, PREFIX + deviceId)
 }
 
 fun toast(context: Context, message: String) {

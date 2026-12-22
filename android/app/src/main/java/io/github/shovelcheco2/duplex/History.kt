@@ -31,6 +31,10 @@ class HistoryFile(private val dir: File, deviceId: String) {
         if (!tmp.renameTo(file)) tmp.delete()
     }
 
+    fun delete() {
+        file.delete()
+    }
+
     companion object {
         fun deleteAll(dir: File) {
             dir.listFiles { f -> f.name.startsWith("history-") }?.forEach { it.delete() }

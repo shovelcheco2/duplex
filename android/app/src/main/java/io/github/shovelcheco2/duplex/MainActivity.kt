@@ -184,7 +184,7 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
             credential == null -> PairingScreen(state, model, onScan, contentPadding)
             else -> ConnectedScreen(
                 credential!!, model, contentPadding,
-                onUnpair = { confirmUnpair = true }, onBackground = { background = true },
+                onUnpair = { confirmUnpair = true }, onBackground = { background = true }, onAdd = onScan,
             )
         }
     }
@@ -225,8 +225,8 @@ private fun DuplexApp(model: MainViewModel, onScan: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
             containerColor = Console.raised,
-            title = { Text("Desparear?") },
-            text = { Text("O computador esquece este celular. Para usar de novo, será preciso parear outra vez.") },
+            title = { Text("Desparear de ${credential?.serverName.orEmpty()}?") },
+            text = { Text("O computador esquece este celular. Para usar de novo, será preciso parear outra vez. Os outros computadores continuam pareados.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnpair = false
@@ -303,8 +303,11 @@ private sealed interface Entry {
 @Composable
 private fun ConnectedScreen(
     cred: Credential, model: MainViewModel, padding: PaddingValues, onUnpair: () -> Unit, onBackground: () -> Unit,
+    onAdd: () -> Unit,
 ) {
     val link by model.connection.link.collectAsStateWithLifecycle()
+    val computers by model.connection.computers.collectAsStateWithLifecycle()
+    val links by model.connection.links.collectAsStateWithLifecycle()
     val transfers by model.connection.transfers.collectAsStateWithLifecycle()
     val activity by model.connection.activity.collectAsStateWithLifecycle()
     val keepConnected by model.connection.keepConnected.collectAsStateWithLifecycle()
@@ -369,7 +372,12 @@ private fun ConnectedScreen(
         if (backgroundTip && !unrestricted) {
             item { BackgroundTip(onAdjust = onBackground, onDismiss = model.connection::dismissBackgroundTip) }
         }
-        item { ConnectionPanel(cred, link, onRetry = model.connection::retry) }
+        item {
+            ConnectionPanel(
+                cred, link, computers, links,
+                onRetry = model.connection::retry, onSelect = model.connection::select, onAdd = onAdd,
+            )
+        }
         item {
             Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SendButton(R.drawable.ic_file, "Arquivo", enabled = !state.busy, Modifier.weight(1f)) { picker.launch(arrayOf("*/*")) }
@@ -512,7 +520,10 @@ private fun summary(
         .joinToString(" · ").ifEmpty { "padrão" }
 
 @Composable
-private fun ConnectionPanel(cred: Credential, link: Link, onRetry: () -> Unit) {
+private fun ConnectionPanel(
+    cred: Credential, link: Link, computers: List<Credential>, links: Map<String, Link>,
+    onRetry: () -> Unit, onSelect: (String) -> Unit, onAdd: () -> Unit,
+) {
     val (word, tone) = when (link) {
         Link.Online -> "conectado" to Console.ok
         Link.Connecting -> "conectando…" to Console.wait
@@ -540,6 +551,34 @@ private fun ConnectionPanel(cred: Credential, link: Link, onRetry: () -> Unit) {
                 TextButton(onClick = onRetry, contentPadding = PaddingValues(0.dp)) { Text("Tentar agora", color = Console.move) }
             }
         }
+        val others = computers.filter { it.deviceId != cred.deviceId }
+        others.forEach { other ->
+            Seam()
+            OtherComputer(other, links[other.deviceId] ?: Link.Offline) { onSelect(other.deviceId) }
+        }
+        Seam()
+        TextButton(onClick = onAdd, modifier = Modifier.padding(horizontal = 6.dp)) {
+            Text("Adicionar computador", color = Console.move)
+        }
+    }
+}
+
+@Composable
+private fun OtherComputer(cred: Credential, link: Link, onSelect: () -> Unit) {
+    val tone = when (link) {
+        Link.Online -> Console.ok
+        Link.Connecting, is Link.Failed -> Console.wait
+        Link.Revoked -> Console.bad
+        Link.Offline -> Console.muted
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Mostrar ${cred.serverName}", onClick = onSelect)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(8.dp).background(tone, CircleShape))
+        Text(cred.serverName, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (link == Link.Online) "conectado" else "fora", style = monoSmall, color = tone)
     }
 }
 
