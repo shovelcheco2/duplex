@@ -169,7 +169,12 @@ class ShareActivity : ComponentActivity() {
         val connection = connection
         lifecycleScope.launch {
             connection.loaded.first { it }
-            val chosen = Shortcuts.deviceId(intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID))
+            val shortcut = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
+            Shortcuts.phoneId(shortcut)?.let { member ->
+                sendToPhone(member)
+                return@launch
+            }
+            val chosen = Shortcuts.deviceId(shortcut)
             val target = connection.target(chosen)
             if (target == null) {
                 startActivity(Intent(this@ShareActivity, MainActivity::class.java))
@@ -200,6 +205,27 @@ class ShareActivity : ComponentActivity() {
             }
             finish()
         }
+    }
+
+    /** Another phone takes text and links only, carried by a computer that has it connected. */
+    private fun sendToPhone(member: String) {
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val name = connection.phones.value.firstOrNull { it.first == member }?.second ?: "o outro celular"
+        if (text.isNullOrBlank() || sharedUris(intent).isNotEmpty()) {
+            toast(this, "Para $name vão só textos e links")
+            finish()
+            return
+        }
+        val app = applicationContext
+        connection.scope.launch {
+            try {
+                connection.sendToPhone(member, text)
+                toast(app, "Enviado para $name")
+            } catch (e: DuplexException) {
+                toast(app, e.message ?: "Não foi possível enviar")
+            }
+        }
+        finish()
     }
 
     private fun sharedUris(intent: Intent): List<Uri> = when (intent.action) {
@@ -366,20 +392,35 @@ object ConnectionTile {
 /** One direct share target per computer, named after it, in the share sheet's top row. */
 object Shortcuts {
     private const val PREFIX = "computer:"
+    private const val PHONE = "phone:"
     // The single target before 0.10.
     private const val LEGACY = "computer"
     private const val CATEGORY = "io.github.shovelcheco2.duplex.category.SHARE_TARGET"
 
     fun deviceId(shortcutId: String?): String? = shortcutId?.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
 
-    fun sync(context: Context, computers: List<Credential>) {
-        val wanted = computers.map { PREFIX + it.deviceId }.toSet()
+    fun phoneId(shortcutId: String?): String? = shortcutId?.takeIf { it.startsWith(PHONE) }?.removePrefix(PHONE)
+
+    /** Computers first: they take files too; phones only get text and links. */
+    fun sync(context: Context, computers: List<Credential>, phones: List<Pair<String, String>> = emptyList()) {
+        val wanted = (computers.map { PREFIX + it.deviceId } + phones.map { PHONE + it.first }).toSet()
         val stale = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }.filter { it !in wanted }
         if (stale.isNotEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(context, stale)
         for (cred in computers) {
             val shortcut = ShortcutInfoCompat.Builder(context, PREFIX + cred.deviceId)
                 .setShortLabel(cred.serverName.take(25))
                 .setLongLabel("Enviar para ${cred.serverName}")
+                .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+                .setIntent(Intent(Intent.ACTION_MAIN, null, context, MainActivity::class.java))
+                .setCategories(setOf(CATEGORY))
+                .setLongLived(true)
+                .build()
+            ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
+        }
+        for ((member, name) in phones) {
+            val shortcut = ShortcutInfoCompat.Builder(context, PHONE + member)
+                .setShortLabel(name.take(25))
+                .setLongLabel("Enviar para $name")
                 .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
                 .setIntent(Intent(Intent.ACTION_MAIN, null, context, MainActivity::class.java))
                 .setCategories(setOf(CATEGORY))

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_NAME_LENGTH = 64
-CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert", "notifications", "group", "presence")
+CAPABILITIES = ("ping", "status", "text", "link", "transfer", "clipboard", "open", "history", "battery_alert", "notifications", "group", "presence", "relay")
 MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
@@ -107,8 +107,22 @@ def valid_text(value: object) -> bool:
     return isinstance(value, str) and 0 < len(value) <= MAX_TEXT_LENGTH and _utf8_length(value) is not None
 
 
+def _route(payload: dict) -> bool:
+    """Phone to phone through a computer: "to" from the phone, "from" from the computer, never both."""
+    to, sender = payload.get("to"), payload.get("from")
+    return (
+        not ("to" in payload and "from" in payload)
+        and ("to" not in payload or _member_id(to))
+        and ("from" not in payload or _member_id(sender))
+    )
+
+
 def _check_text(payload: dict) -> bool:
     return payload.keys() == {"text"} and valid_text(payload["text"])
+
+
+def _check_text_offer(payload: dict) -> bool:
+    return payload.keys() - {"to", "from"} == {"text"} and valid_text(payload["text"]) and _route(payload)
 
 
 def _open_flag(payload: dict) -> bool:
@@ -116,7 +130,10 @@ def _open_flag(payload: dict) -> bool:
 
 
 def _check_link(payload: dict) -> bool:
-    return payload.keys() - {"open"} == {"url"} and valid_url(payload["url"]) and _open_flag(payload)
+    return (
+        payload.keys() - {"open", "to", "from"} == {"url"} and valid_url(payload["url"]) and _open_flag(payload)
+        and _route(payload) and not ("open" in payload and "to" in payload)
+    )
 
 
 def _check_offer(payload: dict) -> bool:
@@ -316,7 +333,7 @@ _PAYLOAD_CHECKS = {
     "ack": _check_reply,
     "error": _check_error,
     "device.status": _check_status,
-    "text.offer": _check_text,
+    "text.offer": _check_text_offer,
     "link.offer": _check_link,
     "clipboard.set": _check_text,
     "transfer.offer": _check_offer,

@@ -17,6 +17,7 @@ from .transfers import Transfers
 log = logging.getLogger("duplex")
 
 REPLY_TIMEOUT = 15
+RELAY_TIMEOUT = 15
 WS_CLOSE_REVOKED = 4401
 WS_CLOSE_REPLACED = 4409
 WS_CLOSE_GOING_AWAY = 1001
@@ -87,6 +88,7 @@ class Hub:
         self._keys: dict[str, str] = {}
         # Outgoing links to the other computers of the group; set by the service.
         self.peers: Peers | None = None
+        self._relaying: set[asyncio.Task] = set()
         # Whether someone is using this computer, and what the other computers said about themselves.
         self.active = True
         self._presence: dict[str, bool] = {}
@@ -297,6 +299,11 @@ class Hub:
                 if self._battery_alerts.get(device.id, (None, False)) != alert:
                     self._battery_alerts[device.id] = alert
                     self.emit("battery-alert", BatteryAlert(device.id, alert[0], msg.payload["battery"], alert[1]))
+            case "text.offer" | "link.offer" if "to" in msg.payload:
+                # Not awaited: the session keeps reading while the other phone answers.
+                task = asyncio.ensure_future(self._relay(device, ws, msg))
+                self._relaying.add(task)
+                task.add_done_callback(self._relaying.discard)
             case "text.offer" | "link.offer":
                 kind = msg.type.removesuffix(".offer")
                 content = msg.payload["text" if kind == "text" else "url"]
@@ -525,6 +532,36 @@ class Hub:
     def _require_paired(self, device_id: str) -> None:
         if not self.store.exists(device_id):
             raise KeyError(device_id)
+
+    async def _relay(self, device: Device, ws: web.WebSocketResponse, msg: protocol.Message) -> None:
+        """Passes a phone's offer to another phone of the group connected here; answers once that one did."""
+        sender = self.store.members().get(device.id)
+        target = self.store.device_for_member(msg.payload["to"])
+        record = self.group.state.members.get(msg.payload["to"]) if self.group is not None else None
+        code = "offline"
+        if (
+            sender is not None and target is not None and target in self._sessions and record is not None
+            and record.kind == "phone" and self.group.state.valid(record.id)
+            and "relay" in self._capabilities.get(target, ())
+        ):
+            payload = {k: v for k, v in msg.payload.items() if k != "to"} | {"from": sender}
+            raw = protocol.build(msg.type, payload)
+            relayed = protocol.parse(raw)
+            future = asyncio.get_running_loop().create_future()
+            self._replies[relayed.id] = (target, future)
+            try:
+                if await self._deliver(target, raw):
+                    code = await asyncio.wait_for(future, RELAY_TIMEOUT)
+            except TimeoutError:
+                code = "offline"
+            finally:
+                self._replies.pop(relayed.id, None)
+        if ws.closed:
+            return
+        if code is None:
+            await ws.send_str(protocol.build("ack", {"re": msg.id}))
+        else:
+            await ws.send_str(protocol.build("error", {"code": code, "re": msg.id}))
 
     def another_active(self) -> bool:
         """Another computer of the group says someone is using it."""

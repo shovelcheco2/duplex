@@ -185,7 +185,8 @@ class Connection(private val app: Application) {
         scope.launch {
             val all = withContext(Dispatchers.IO) { store.loadAll() }
             peers.value = all.map(::peer)
-            Shortcuts.sync(app, all)
+            Shortcuts.sync(app, all, membership.phones())
+            _phones.value = membership.phones()
             reportBattery()
             _loaded.value = true
             refresh()
@@ -229,6 +230,15 @@ class Connection(private val app: Application) {
 
     private val discovery = Discovery(app)
     private val membership by lazy { Membership(app) }
+
+    private val _phones = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    /** The other phones of the group (member id, name), reachable through a computer. */
+    val phones: StateFlow<List<Pair<String, String>>> = _phones.asStateFlow()
+
+    private fun groupChanged() {
+        _phones.value = membership.phones()
+        Shortcuts.sync(app, computers.value, _phones.value)
+    }
 
     /** Saved only after the pinned connection opened at the new address. */
     private suspend fun moveTo(deviceId: String, address: Address) {
@@ -346,7 +356,7 @@ class Connection(private val app: Application) {
         }
         peers.update { list -> list.filterNot { it in replaced } + peer(cred) }
         select(cred.deviceId)
-        Shortcuts.sync(app, computers.value)
+        Shortcuts.sync(app, computers.value, _phones.value)
         reportBattery()
         refresh()
     }
@@ -375,7 +385,7 @@ class Connection(private val app: Application) {
         peers.update { list -> list - gone }
         store.remove(gone.cred.deviceId)
         HistoryFile(app.filesDir, gone.cred.deviceId).delete()
-        Shortcuts.sync(app, computers.value)
+        Shortcuts.sync(app, computers.value, _phones.value)
         if (peers.value.isEmpty()) {
             battery.stop()
             notifications.cancelAll()
@@ -462,6 +472,7 @@ class Connection(private val app: Application) {
     }
 
     private fun onHello(from: Peer) {
+        membership.setProfile(deviceName)?.let(::spread)
         val key = from.phone.serverKey ?: return
         // A computer without a group joins this phone's; otherwise the computer's group.sync does the work.
         if (membership.id != null && from.phone.serverGroup == null) {
@@ -485,7 +496,9 @@ class Connection(private val app: Application) {
             val member = membership.computerFor(p.cred.fingerprint) ?: continue
             if (!state.valid(member.id)) drop(p, "${p.cred.serverName} saiu do grupo.")
         }
-        spread(state.payload())
+        membership.setProfile(deviceName)
+        spread(membership.state?.payload() ?: state.payload())
+        groupChanged()
         joinMissing()
     }
 
@@ -516,7 +529,7 @@ class Connection(private val app: Application) {
             val cred = runCatching { DuplexClient.join(address, pin, request) }.getOrNull() ?: continue
             withContext(Dispatchers.IO) { store.save(cred) }
             peers.update { list -> list.filterNot { it.cred.fingerprint.contentEquals(pin) } + peer(cred) }
-            Shortcuts.sync(app, computers.value)
+            Shortcuts.sync(app, computers.value, _phones.value)
             reportBattery()
             refresh()
             return
@@ -531,9 +544,28 @@ class Connection(private val app: Application) {
         return list[(list.indexOf(current) + 1) % list.size].takeIf { it != current }
     }
 
+    /** Text or link to another phone of the group, through whichever computer has it connected. */
+    suspend fun sendToPhone(member: String, text: String) {
+        val trimmed = text.trim()
+        val kind = if (Protocol.validUrl(trimmed)) "link" else "text"
+        val content = if (kind == "link") trimmed else trimmed.take(Protocol.MAX_TEXT_LENGTH)
+        val name = _phones.value.firstOrNull { it.first == member }?.second ?: "o outro celular"
+        val online = peers.value.filter { it.phone.link.value == Link.Online }
+        if (online.isEmpty()) throw DuplexException("Nenhum computador ligado para levar até $name")
+        for (p in online) {
+            if (p.phone.relay(member, kind, content) == null) return
+        }
+        throw DuplexException("$name não está conectado a nenhum computador ligado")
+    }
+
     private fun onEvent(from: Peer, event: PhoneEvent) {
         val server = from.cred.serverName
         when (event) {
+            is PhoneEvent.Relayed -> {
+                val name = membership.phones().firstOrNull { it.first == event.from }?.second ?: "outro celular"
+                copyToClipboard(app, event.content)
+                notifications.received(name, Activity("relay:${event.content.hashCode()}", true, event.kind, event.content, System.currentTimeMillis(), true))
+            }
             PhoneEvent.Hello -> onHello(from)
             is PhoneEvent.GroupSync -> onGroupSync(event.payload)
             is PhoneEvent.Clipboard -> copyToClipboard(app, event.text)

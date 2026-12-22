@@ -88,6 +88,8 @@ sealed interface PhoneEvent {
 
     data class GroupSync(val payload: JSONObject) : PhoneEvent
 
+    data class Relayed(val from: String, val kind: String, val content: String) : PhoneEvent
+
     /** [respond] takes null once the app got the reply, or the error code for the computer. */
     data class NotificationReply(val key: String, val text: String, val respond: (String?) -> Unit) : PhoneEvent
 }
@@ -113,6 +115,7 @@ interface Sink {
 
 private const val CHUNK = 64 * 1024
 private const val PROGRESS_EVERY_MS = 200L
+private const val RELAY_TIMEOUT_MS = 20_000L
 private val RECONNECT_DELAYS = listOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L)
 
 private fun sha256Hex(digest: MessageDigest) = digest.digest().joinToString("") { "%02x".format(it) }
@@ -146,6 +149,31 @@ class Phone(
     @Volatile var serverGroup: String? = null
         private set
     @Volatile private var serverGroups = false
+
+    @Volatile private var serverRelay = false
+    private val relays = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<String?>>()
+
+    /**
+     * Text or link to another phone of the group through this computer; null once that phone got it,
+     * else why not ("offline" when it is not connected here).
+     */
+    suspend fun relay(to: String, kind: String, content: String): String? {
+        if (_link.value != Link.Online || !serverRelay) return "offline"
+        val payload = JSONObject().put(if (kind == "text") "text" else "url", content).put("to", to)
+        val raw = Protocol.build("$kind.offer", payload)
+        val id = try {
+            Protocol.parse(raw).id
+        } catch (e: Protocol.Error) {
+            throw DuplexException(if (kind == "text") "Texto vazio ou longo demais" else "Link não aceito")
+        }
+        val answer = CompletableDeferred<String?>()
+        relays[id] = answer
+        return try {
+            if (!send(raw)) "offline" else withTimeoutOrNull(RELAY_TIMEOUT_MS) { answer.await() } ?: "offline"
+        } finally {
+            relays.remove(id)
+        }
+    }
 
     /** Whether someone is using that computer, as it last said; true until it says otherwise. */
     private val _active = MutableStateFlow(true)
@@ -323,6 +351,7 @@ class Phone(
                 serverAlerts = (0 until caps.length()).any { caps.get(it) == "battery_alert" }
                 serverNotifications = (0 until caps.length()).any { caps.get(it) == "notifications" }
                 serverGroups = (0 until caps.length()).any { caps.get(it) == "group" }
+                serverRelay = (0 until caps.length()).any { caps.get(it) == "relay" }
                 serverKey = msg.payload.optString("key").takeIf { serverGroups && msg.payload.has("key") }
                 serverGroup = msg.payload.optString("group").takeIf { serverGroups && msg.payload.has("group") }
                 _events.tryEmit(PhoneEvent.Hello)
@@ -354,14 +383,26 @@ class Phone(
                 val event = PhoneEvent.NotificationReply(msg.payload.getString("key"), msg.payload.getString("text"), respond)
                 if (!_events.tryEmit(event)) respond("failed")
             }
-            "ack" -> acknowledged(msg.payload.getString("re"))
+            "ack" -> {
+                val re = msg.payload.getString("re")
+                relays.remove(re)?.complete(null) ?: acknowledged(re)
+            }
+            "error" -> msg.payload.optString("re").takeIf { it.isNotEmpty() }?.let { relays.remove(it) }
+                ?.complete(msg.payload.getString("code"))
             "history.delete" -> {
                 val ids = msg.payload.getJSONArray("ids")
                 remove((0 until ids.length()).map { ids.getString(it) })
                 ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
             }
             "text.offer", "link.offer" -> {
-                if (remember(msg.id)) {
+                val from = msg.payload.optString("from").takeIf { msg.payload.has("from") }
+                if (from != null) {
+                    // From another phone: not part of this computer's history.
+                    if (remember(msg.id)) {
+                        val kind = msg.type.substringBefore('.')
+                        _events.tryEmit(PhoneEvent.Relayed(from, kind, msg.payload.getString(if (kind == "text") "text" else "url")))
+                    }
+                } else if (remember(msg.id)) {
                     val kind = msg.type.substringBefore('.')
                     val content = msg.payload.getString(if (kind == "text") "text" else "url")
                     val item = Activity(msg.id, true, kind, content, clock(), true)

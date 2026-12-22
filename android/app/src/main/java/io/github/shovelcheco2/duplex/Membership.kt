@@ -114,6 +114,27 @@ class Membership(context: Context, val signer: GroupKey = GroupKey(), private va
         return merged.payload()
     }
 
+    /** Signs this phone's name into the group so the other phones can show it; the new group.sync, or null. */
+    fun setProfile(name: String): JSONObject? {
+        val current = state ?: return null
+        if (id == null) return null
+        val existing = current.profiles[signer.id]
+        if (existing != null && existing.name == name && existing.addresses.isEmpty()) return null
+        val draft = Profile(signer.id, name, emptyList(), maxOf(clock(), (existing?.at ?: -1L) + 1), "")
+        val merged = current.copy()
+        merged.profiles[signer.id] = draft.copy(sig = signer.sign(draft.text(current.group)))
+        state = merged
+        save()
+        return merged.payload()
+    }
+
+    /** The other phones of the group with the name each one signed. */
+    fun phones(): List<Pair<String, String>> {
+        val current = state ?: return emptyList()
+        return current.validMembers().filter { it.kind == "phone" && it.id != signer.id }
+            .mapNotNull { m -> current.profiles[m.id]?.let { m.id to it.name } }
+    }
+
     fun leave() {
         state = null
         save()

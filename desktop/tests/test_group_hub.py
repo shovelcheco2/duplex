@@ -150,3 +150,38 @@ def test_without_group_capability_nothing_changes(tmp_path):
 
 
 assert member_id
+
+
+def test_computer_relays_between_two_phones_of_the_group(tmp_path):
+    async def scenario():
+        async with running(tmp_path, group=True) as (server, port):
+            first, second = Phone(), Phone()
+            cred_1 = await paired(server, port)
+            cred_2 = await paired(server, port)
+            async with connected(port, cred_1) as ws1, connected(port, cred_2) as ws2:
+                for ws, phone in ((ws1, first), (ws2, second)):
+                    await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": ["group", "relay"], "key": phone.public}))
+                    while (await receive(ws)).type != "group.sync":
+                        pass
+                offer = protocol.build("text.offer", {"text": "do outro celular", "to": second.id})
+                await ws1.send_str(offer)
+                relayed = await receive(ws2)
+                while relayed.type != "text.offer":
+                    relayed = await receive(ws2)
+                assert relayed.payload == {"text": "do outro celular", "from": first.id}
+                await ws2.send_str(protocol.build("ack", {"re": relayed.id}))
+                answer = await receive(ws1)
+                while answer.type not in ("ack", "error"):
+                    answer = await receive(ws1)
+                assert (answer.type, answer.payload) == ("ack", {"re": protocol.parse(offer).id})
+                assert server.store.activity() == []
+
+                stranger = Phone()
+                lost = protocol.build("link.offer", {"url": "https://example.org/", "to": stranger.id})
+                await ws1.send_str(lost)
+                answer = await receive(ws1)
+                while answer.type not in ("ack", "error"):
+                    answer = await receive(ws1)
+                assert answer.payload == {"code": "offline", "re": protocol.parse(lost).id}
+
+    run(scenario())

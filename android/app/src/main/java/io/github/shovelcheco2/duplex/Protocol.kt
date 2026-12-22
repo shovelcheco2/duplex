@@ -15,7 +15,7 @@ object Protocol {
     const val MAX_HISTORY_IDS = 1000
     const val MAX_ICON_LENGTH = 40_000
     val BATTERY_ALERTS = setOf("low", "full")
-    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications", "group", "presence")
+    val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications", "group", "presence", "relay")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
     val RESULT_CODES = setOf("bad_hash", "bad_size", "io_error", "cancelled")
 
@@ -205,6 +205,10 @@ object Protocol {
     private fun isInt(value: Any?, range: LongRange): Boolean =
         (value is Int || value is Long) && (value as Number).toLong() in range
 
+    // Phone to phone through a computer: "to" from the phone, "from" from the computer, never both.
+    private fun route(p: JSONObject) = !(p.has("to") && p.has("from")) &&
+        (!p.has("to") || isMemberId(p.get("to"))) && (!p.has("from") || isMemberId(p.get("from")))
+
     private fun textPayload(p: JSONObject): Boolean {
         val text = p.opt("text") as? String
         return p.keySet() == setOf("text") && text != null &&
@@ -244,14 +248,20 @@ object Protocol {
                 isInt(p.get("battery"), 0L..100L) &&
                 p.get("charging") is Boolean
         },
-        "text.offer" to ::textPayload,
+        "text.offer" to { p ->
+            val bare = JSONObject().apply { p.opt("text")?.let { put("text", it) } }
+            p.keySet() - setOf("to", "from") == setOf("text") && textPayload(bare) && route(p)
+        },
         "clipboard.set" to ::textPayload,
         "history.delete" to { p ->
             val ids = p.opt("ids") as? JSONArray
             p.keySet() == setOf("ids") && ids != null && ids.length() in 1..MAX_HISTORY_IDS &&
                 (0 until ids.length()).map { ids.get(it) }.let { list -> list.all(::isUuid) && list.toSet().size == list.size }
         },
-        "link.offer" to { p -> p.keySet() - "open" == setOf("url") && validUrl(p.get("url")) && openFlag(p) },
+        "link.offer" to { p ->
+            p.keySet() - setOf("open", "to", "from") == setOf("url") && validUrl(p.get("url")) && openFlag(p) &&
+                route(p) && !(p.has("open") && p.has("to"))
+        },
         "transfer.offer" to { p ->
             val type = p.opt("mime") as? String
             val hash = p.opt("sha256") as? String
