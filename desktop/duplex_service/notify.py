@@ -4,7 +4,10 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from gi.repository import Gio, GLib
+import gi
+
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, Gio, GLib  # noqa: E402
 
 from .hub import BatteryAlert, Hub, MirroredNotification, is_media
 from .store import Activity, Transfer
@@ -19,6 +22,9 @@ ICON = "io.github.shovelcheco2.Duplex"
 PREVIEW = 120
 # Files of one share arrive one after another; they become a single notification.
 BATCH_MS = 1500
+# GNOME keeps a critical banner until it is clicked; urgent ones step down to normal after this.
+BANNER_MS = 4000
+MAX_ICON_SIDE = 256
 
 
 def _preview(text: str) -> str:
@@ -55,6 +61,28 @@ def reveal(uris: list[str]) -> tuple[str, list[str]]:
     return "ShowFolders", sorted({Gio.File.new_for_uri(u).get_parent().get_uri() for u in uris})
 
 
+# A small PNG can declare a huge canvas, so the header is checked before decoding.
+def image_data(png: bytes) -> GLib.Variant | None:
+    if png[12:16] != b"IHDR":
+        return None
+    width, height = int.from_bytes(png[16:20]), int.from_bytes(png[20:24])
+    if not (0 < width <= MAX_ICON_SIDE and 0 < height <= MAX_ICON_SIDE):
+        return None
+    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+    try:
+        loader.write(png)
+        loader.close()
+    except GLib.Error:
+        return None
+    pixbuf = loader.get_pixbuf()
+    if pixbuf is None:
+        return None
+    return GLib.Variant("(iiibiiay)", (
+        pixbuf.get_width(), pixbuf.get_height(), pixbuf.get_rowstride(), pixbuf.get_has_alpha(),
+        pixbuf.get_bits_per_sample(), pixbuf.get_n_channels(), pixbuf.read_pixel_bytes().get_data(),
+    ))
+
+
 def _markup_escape(text: str) -> str:
     # GNOME Shell renders a subset of markup in the body; untrusted text must not inject it.
     return GLib.markup_escape_text(text, -1)
@@ -71,6 +99,11 @@ class Notifier:
         # Mirrored phone notifications: (device, key) -> shown id, or None while Notify is in flight.
         self._mirrored: dict[tuple[str, str], int | None] = {}
         self._dismissable: dict[int, tuple[str, str]] = {}
+        # Critical notifications on screen -> timer that replaces them with a normal one.
+        self._urgent: dict[int, int] = {}
+        source = Gio.SettingsSchemaSource.get_default()
+        schema = source.lookup("org.gnome.desktop.notifications", True) if source else None
+        self._settings = Gio.Settings.new_full(schema, None, None) if schema else None
         self._subscriptions = [
             connection.signal_subscribe(
                 NAME, NAME, signal, PATH, None, Gio.DBusSignalFlags.NONE, handler
@@ -81,9 +114,10 @@ class Notifier:
 
     def close(self) -> None:
         self.hub.unsubscribe(self._on_event)
-        for timer in self._timers.values():
+        for timer in [*self._timers.values(), *self._urgent.values()]:
             GLib.source_remove(timer)
         self._timers.clear()
+        self._urgent.clear()
         for subscription in self._subscriptions:
             self.connection.signal_unsubscribe(subscription)
 
@@ -183,7 +217,8 @@ class Notifier:
             else:
                 self._dismissable.pop(notification_id, None)
 
-        self._show(summary, body, {}, replaces=replaces, on_shown=shown, urgent=data.urgent)
+        self._show(summary, body, {}, replaces=replaces, on_shown=shown, urgent=data.urgent,
+                   pixels=image_data(data.icon) if data.icon else None)
 
     def _unmirror(self, ref: tuple[str, str]) -> None:
         notification_id = self._mirrored.pop(ref, None)
@@ -222,13 +257,17 @@ class Notifier:
         replaces: int = 0,
         on_shown: Callable[[int], None] | None = None,
         urgent: bool = False,
+        pixels: GLib.Variant | None = None,
     ) -> None:
         flat = [x for key, (label, _target) in actions.items() for x in (key, label)]
         hints = {"desktop-entry": GLib.Variant("s", ICON)}
-        if image:
+        if pixels is not None:
+            hints["image-data"] = pixels
+        elif image:
             hints["image-path"] = GLib.Variant("s", image)
-        if urgent:
-            # Critical urgency is what GNOME still shows with Do Not Disturb on.
+        # Critical urgency is what GNOME still shows with Do Not Disturb on; without it, normal does.
+        critical = urgent and self._do_not_disturb()
+        if critical:
             hints["urgency"] = GLib.Variant("y", 2)
         params = GLib.Variant(
             "(susssasa{sv}i)", (APP_NAME, replaces, ICON, summary, _markup_escape(body), flat, hints, -1)
@@ -244,9 +283,29 @@ class Notifier:
                 self._actions[notification_id] = {key: target for key, (_label, target) in actions.items()}
             if on_shown is not None:
                 on_shown(notification_id)
+            timer = self._urgent.pop(notification_id, None)
+            if timer is not None:
+                GLib.source_remove(timer)
+            if critical:
+                self._urgent[notification_id] = GLib.timeout_add(BANNER_MS, calm, notification_id)
+
+        # A normal copy takes its place: with Do Not Disturb on it goes to the list without a banner.
+        def calm(old_id: int) -> bool:
+            self._urgent.pop(old_id, None)
+
+            def moved(new_id: int) -> None:
+                if on_shown is not None:
+                    on_shown(new_id)
+                self._close(old_id)
+
+            self._show(summary, body, actions, image=image, on_shown=moved, pixels=pixels)
+            return GLib.SOURCE_REMOVE
 
         self.connection.call(NAME, PATH, NAME, "Notify", params, GLib.VariantType("(u)"),
                              Gio.DBusCallFlags.NONE, 5000, None, done)
+
+    def _do_not_disturb(self) -> bool:
+        return self._settings is not None and not self._settings.get_boolean("show-banners")
 
     def _on_action(self, _conn, _sender, _path, _iface, _signal, params) -> None:
         notification_id, key = params.unpack()
@@ -257,6 +316,9 @@ class Notifier:
     def _on_closed(self, _conn, _sender, _path, _iface, _signal, params) -> None:
         notification_id, reason = params.unpack()
         self._actions.pop(notification_id, None)
+        timer = self._urgent.pop(notification_id, None)
+        if timer is not None:
+            GLib.source_remove(timer)
         self._mirrored = {ref: shown for ref, shown in self._mirrored.items() if shown != notification_id}
         ref = self._dismissable.pop(notification_id, None)
         if ref is not None and reason == CLOSED_BY_USER:

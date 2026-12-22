@@ -19,13 +19,13 @@ class MirrorTest {
         assertNull(mirror(choice = AppChoice("WhatsApp")))
         assertNull(mirror(ongoing = true))
         assertNull(mirror(summary = true))
-        assertEquals(Mirrored("WhatsApp", "Maria", "oi", urgent = false, dismissable = true), mirror())
+        assertEquals(Mirrored("WhatsApp", "Maria", "oi", urgent = false, dismissable = true, picture = true), mirror())
     }
 
     @Test
     fun contentIsHiddenWhenAskedOrSecret() {
-        assertEquals(Mirrored("WhatsApp", null, null, false, true), mirror(choice = on.copy(hide = true)))
-        assertEquals(Mirrored("WhatsApp", null, null, false, true), mirror(secret = true))
+        assertEquals(Mirrored("WhatsApp", null, null, false, true, picture = false), mirror(choice = on.copy(hide = true)))
+        assertEquals(Mirrored("WhatsApp", null, null, false, true, picture = false), mirror(secret = true))
     }
 
     @Test

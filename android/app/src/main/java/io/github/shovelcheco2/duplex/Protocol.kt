@@ -13,6 +13,7 @@ object Protocol {
     const val MAX_URL_LENGTH = 2048
     const val MAX_FILE_SIZE = 1L shl 40
     const val MAX_HISTORY_IDS = 1000
+    const val MAX_ICON_LENGTH = 40_000
     val BATTERY_ALERTS = setOf("low", "full")
     val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
@@ -51,6 +52,15 @@ object Protocol {
     }
 
     // Same rule as the desktop's _line: emoji joined by format characters are allowed.
+    private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+    // java.util.Base64 also accepts missing padding; the desktop does not, so it is checked here.
+    fun validPng(value: Any?): Boolean {
+        if (value !is String || value.length !in 1..MAX_ICON_LENGTH || value.length % 4 != 0) return false
+        val bytes = runCatching { java.util.Base64.getDecoder().decode(value) }.getOrNull() ?: return false
+        return bytes.size >= PNG_SIGNATURE.size && bytes.copyOf(PNG_SIGNATURE.size).contentEquals(PNG_SIGNATURE)
+    }
+
     fun validLine(value: Any?, limit: Int): Boolean =
         value is String && value.length() in 1..limit && !value.hasLoneSurrogate() && value.codePoints().noneMatch(::breaksLine)
 
@@ -193,7 +203,8 @@ object Protocol {
         },
         "notification.posted" to { p ->
             val actions = p.opt("actions") as? JSONArray
-            p.keySet() - setOf("title", "text") == setOf("key", "app", "urgent", "actions") &&
+            p.keySet() - setOf("title", "text", "icon") == setOf("key", "app", "urgent", "actions") &&
+                (!p.has("icon") || validPng(p.get("icon"))) &&
                 isUuid(p.get("key")) &&
                 validLine(p.get("app"), 100) &&
                 (!p.has("title") || validLine(p.get("title"), 200)) &&

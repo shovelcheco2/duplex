@@ -1,3 +1,4 @@
+import base64
 import logging
 import time
 from collections.abc import Callable
@@ -39,6 +40,7 @@ class MirroredNotification:
     text: str | None
     urgent: bool
     dismissable: bool
+    icon: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -258,6 +260,7 @@ class Hub:
                 p = msg.payload
                 self.emit("notification-posted", MirroredNotification(
                     device.id, p["key"], p["app"], p.get("title"), p.get("text"), p["urgent"], "dismiss" in p["actions"],
+                    base64.b64decode(p["icon"]) if "icon" in p else None,
                 ))
             case "notification.removed":
                 self.emit("notification-removed", (device.id, msg.payload["key"]))

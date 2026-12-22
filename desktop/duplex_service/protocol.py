@@ -1,3 +1,5 @@
+import base64
+import binascii
 import json
 import re
 import unicodedata
@@ -13,6 +15,8 @@ MAX_TEXT_LENGTH = 16_000
 MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
 MAX_HISTORY_IDS = 1000
+MAX_ICON_LENGTH = 40_000
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 REJECT_REASONS = frozenset({"declined", "too_large", "no_space", "expired", "busy"})
 RESULT_CODES = frozenset({"bad_hash", "bad_size", "io_error", "cancelled"})
 BATTERY_ALERTS = frozenset({"low", "full"})
@@ -183,11 +187,21 @@ def _line(value: object, limit: int) -> bool:
     )
 
 
+def _png(value: object) -> bool:
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_ICON_LENGTH:
+        return False
+    try:
+        return base64.b64decode(value, validate=True).startswith(PNG_SIGNATURE)
+    except binascii.Error:
+        return False
+
+
 def _check_notification(payload: dict) -> bool:
     actions = payload.get("actions")
     text = payload.get("text", "-")
     return (
-        payload.keys() - {"title", "text"} == {"key", "app", "urgent", "actions"}
+        payload.keys() - {"title", "text", "icon"} == {"key", "app", "urgent", "actions"}
+        and ("icon" not in payload or _png(payload["icon"]))
         and is_uuid(payload["key"])
         and _line(payload["app"], 100)
         and ("title" not in payload or _line(payload["title"], 200))

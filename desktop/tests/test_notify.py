@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import dataclasses
 import time
 
@@ -191,7 +192,7 @@ class MirrorSetup:
         self.notifier = notify.Notifier(Hub(), Connection())
         self.next_id = 40
 
-        def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False):
+        def show(summary, body, actions, image=None, replaces=0, on_shown=None, urgent=False, pixels=None):
             self.shown.append((summary, body, replaces, urgent))
             on_shown(replaces or self.allocate())
 
@@ -249,3 +250,66 @@ def test_user_closing_dismisses_on_phone_only_when_interactive(monkeypatch):
 
     asyncio.run(close_both())
     assert setup.dismissed == [("dev", "k1")]
+
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+def test_icon_becomes_image_data_only_when_small_and_valid():
+    assert notify.image_data(PNG).unpack()[:2] == (1, 1)
+    assert notify.image_data(PNG[:16] + (10_000).to_bytes(4) + PNG[20:]) is None
+    assert notify.image_data(PNG[:40]) is None
+    assert notify.image_data(b"\x89PNG\r\n\x1a\n") is None
+
+
+class NotifyConnection(FakeConnection):
+    def __init__(self):
+        self.calls = []
+
+    def call(self, _name, _path, _iface, method, params, _reply, _flags, _timeout, _cancel, callback):
+        self.calls.append((method, params.unpack()))
+        if method == "Notify":
+            callback(self, len(self.calls))
+
+    def call_finish(self, result):
+        return GLib.Variant("(u)", (result,))
+
+
+def wait_for(condition, seconds=2.0):
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        context.iteration(False)
+        time.sleep(0.005)
+
+
+@pytest.mark.parametrize("do_not_disturb", [True, False])
+def test_urgent_banner_steps_down_to_normal(monkeypatch, do_not_disturb):
+    connection = NotifyConnection()
+    notifier = notify.Notifier(FakeHub(), connection)
+    monkeypatch.setattr(notify, "BANNER_MS", 20)
+    monkeypatch.setattr(notifier, "_do_not_disturb", lambda: do_not_disturb)
+    shown = []
+    notifier._show("A", "b", {}, urgent=True, on_shown=shown.append, pixels=notify.image_data(PNG))
+    wait_for(lambda: len(connection.calls) >= 3)
+    notifier.close()
+    hints = [args[6] for method, args in connection.calls if method == "Notify"]
+    assert all("image-data" in h for h in hints)
+    if do_not_disturb:
+        assert [h.get("urgency") for h in hints] == [2, None]
+        assert connection.calls[2] == ("CloseNotification", (1,))
+        assert shown == [1, 2]
+    else:
+        assert [h.get("urgency") for h in hints] == [None] and shown == [1]
+
+
+def test_closing_an_urgent_banner_cancels_the_step_down(monkeypatch):
+    connection = NotifyConnection()
+    notifier = notify.Notifier(FakeHub(), connection)
+    monkeypatch.setattr(notify, "BANNER_MS", 20)
+    monkeypatch.setattr(notifier, "_do_not_disturb", lambda: True)
+    notifier._show("A", "b", {}, urgent=True)
+    notifier._on_closed(None, None, None, None, None, GLib.Variant("(uu)", (1, notify.CLOSED_BY_USER)))
+    wait_for(lambda: False, seconds=0.1)
+    notifier.close()
+    assert [method for method, _ in connection.calls] == ["Notify"]
