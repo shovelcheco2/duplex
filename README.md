@@ -17,6 +17,7 @@ O envio acontece pelos menus que você já usa: Compartilhar no Android, clique 
 - O que o computador mandar com a tela do celular apagada chega quando ela acender
 - Bateria do celular na janela do computador
 - Aviso no computador quando a bateria do celular fica baixa ou termina de carregar
+- Opcional: notificações dos apps escolhidos aparecem no computador, com a foto do contato; fechar de um lado fecha do outro
 - Histórico guardado nos dois lados; apagar um item de um lado apaga do outro
 - Opcional: links e arquivos mandados do celular abrem sozinhos no computador
 - Opcional: bloco nas configurações rápidas do Android que mostra a conexão e reconecta com um toque
@@ -94,6 +95,18 @@ Também desligado por padrão. Em **Ajustes → Bloco nas configurações rápid
 
 Desligado por padrão. Com **Ajustes → Avisar no computador sobre a bateria**, o computador avisa quando o Android considera a bateria do celular baixa (e ele não está carregando) e quando a carga termina na tomada. O aviso some quando deixa de valer. **Avisos de bateria no Não perturbe**, ligada por padrão, faz o aviso aparecer mesmo com o Não perturbe do GNOME ligado.
 
+### Notificações no computador
+
+Desligado por padrão. Ligar **Ajustes → Notificações no computador** abre a tela do Android para dar ao Duplex acesso às notificações. Nada vai para o computador até você escolher os apps em **Escolher apps**; a lista mostra os apps que já notificaram desde que a opção foi ligada. Para cada app:
+
+| Opção | O que faz |
+| --- | --- |
+| Esconder o conteúdo | O computador mostra só "Nova notificação" e o ícone do app, sem título, texto ou foto |
+| Fechar no computador fecha no celular | Desligada, a notificação no computador é só para ver |
+| Aparecer no Não perturbe | Com o Não perturbe do GNOME ligado, a notificação aparece no topo por alguns segundos e depois fica na lista |
+
+Abrir ou dispensar a notificação no celular tira ela do computador. Notificações fixas (música, download, "Ficar conectado") não vão. As que o app marca como secretas aparecem sempre como "Nova notificação".
+
 ### Janela e app
 
 Os dois mostram o mesmo painel: o aparelho do outro lado, se está conectado e o endereço na rede. O computador mostra também a bateria do celular. Abaixo vem o registro de tudo que passou, separado por dia. Cada linha tem hora, sentido, miniatura da foto ou tipo do arquivo, onde foi salvo e tamanho, com botões para abrir, mostrar na pasta ou copiar.
@@ -140,6 +153,7 @@ gdbus call --session -d io.github.shovelcheco2.Duplex.Service -o /io/github/shov
 - Nada sai da rede local. Não há conta, servidor ou telemetria.
 - A conexão é TLS com o certificado do computador fixado no pareamento. O celular confere a identidade antes de mandar qualquer coisa, inclusive quando acha o computador num endereço novo.
 - O conteúdo de textos, links e arquivos não vai para o log.
+- Notificações espelhadas ficam só na memória do computador enquanto estão na tela; não vão para o disco nem para o log.
 
 No computador, tudo fica em `~/.local/share/duplex/`:
 
