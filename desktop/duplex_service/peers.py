@@ -11,6 +11,7 @@ from yarl import URL
 
 from . import protocol
 from .group import Group, Member
+from .images import ClipboardImage
 
 log = logging.getLogger("duplex")
 
@@ -152,11 +153,6 @@ class Link:
         return True
 
     async def upload(self, transfer_id: str, path: Path, size: int, report: Callable[[int], None]) -> str | None:
-        """PUTs the file to the other computer; None when it confirmed size and hash, else the error code."""
-        if not self.online:
-            return "io_error"
-        headers = {"Authorization": f"Bearer {self.cred['device_id']}.{self.cred['token']}", "Content-Length": str(size)}
-
         async def chunks():
             sent = 0
             with open(path, "rb") as f:
@@ -165,8 +161,17 @@ class Link:
                     report(sent)
                     yield chunk
 
-        url = _url(self.address, f"/v1/transfers/{transfer_id}/content")
-        async with self.session.put(url, data=chunks(), headers=headers, ssl=self._ssl()) as response:
+        return await self._put(f"/v1/transfers/{transfer_id}/content", chunks(), size)
+
+    async def upload_image(self, image: ClipboardImage) -> str | None:
+        return await self._put(f"/v1/clipboard/{image.id}", image.data, len(image.data))
+
+    async def _put(self, path: str, data, size: int) -> str | None:
+        """None when the other computer confirmed size and hash, else the error code."""
+        if not self.online:
+            return "io_error"
+        headers = {"Authorization": f"Bearer {self.cred['device_id']}.{self.cred['token']}", "Content-Length": str(size)}
+        async with self.session.put(_url(self.address, path), data=data, headers=headers, ssl=self._ssl()) as response:
             if response.status == 204:
                 return None
             data = await response.json(content_type=None)

@@ -33,6 +33,7 @@ import okhttp3.WebSocketListener
 import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -78,6 +79,7 @@ data class TransferItem(
 /** What arrived from the computer, for the clipboard and notifications. */
 sealed interface PhoneEvent {
     data class Clipboard(val text: String) : PhoneEvent
+    data class ClipboardImage(val file: File, val mime: String) : PhoneEvent
     data class Received(val activity: Activity) : PhoneEvent
     data class FileOffered(val item: TransferItem) : PhoneEvent
     data class FileReceived(val item: TransferItem) : PhoneEvent
@@ -140,6 +142,9 @@ class Phone(
     private val locate: suspend (ByteArray, Address) -> Address? = { _, _ -> null },
     private val onMoved: (Address) -> Unit = {},
     private val history: HistoryFile? = null,
+    // Where a copied image waits to be pasted; only the latest is kept.
+    private val imageDir: File? = null,
+    private val clipboardImages: () -> Boolean = { false },
     // This phone's group key and group id for the hello; both null keeps the pre-group behaviour.
     private val groupHello: () -> Pair<String, String?>? = { null },
 ) {
@@ -209,6 +214,7 @@ class Phone(
 
     private var socket: WebSocket? = null
     private var runner: Job? = null
+    private var imageJob: Job? = null
     private val seen = LinkedHashSet<String>()
     private val outbox = LinkedHashMap<String, String>()
     private val pendingDeletes = LinkedHashSet<String>()
@@ -305,8 +311,7 @@ class Phone(
 
     private inner class Listener(private val closed: CompletableDeferred<Link>) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            val group = groupHello()
-            webSocket.send(Protocol.hello(deviceName, group?.first, group?.second))
+            webSocket.send(hello())
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -333,6 +338,16 @@ class Phone(
                 },
             )
         }
+    }
+
+    private fun hello(): String {
+        val group = groupHello()
+        return Protocol.hello(deviceName, group?.first, group?.second, clipboardImages())
+    }
+
+    /** Says hello again on the open connection, after a setting the computer needs to know changed. */
+    fun announce() {
+        if (_link.value == Link.Online) send(hello())
     }
 
     private fun send(raw: String): Boolean = socket?.send(raw) ?: false
@@ -420,6 +435,15 @@ class Phone(
                 ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
                 _events.tryEmit(PhoneEvent.Clipboard(msg.payload.getString("text")))
             }
+            "clipboard.image" -> {
+                if (imageDir == null || !clipboardImages()) {
+                    ws.send(Protocol.build("error", JSONObject().put("code", "disabled").put("re", msg.id)))
+                    return
+                }
+                ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
+                imageJob?.cancel()
+                imageJob = scope.launch(Dispatchers.IO) { fetchImage(imageDir, msg.payload) }
+            }
             "transfer.offer" -> {
                 ws.send(Protocol.build("ack", JSONObject().put("re", msg.id)))
                 val p = msg.payload
@@ -439,6 +463,46 @@ class Phone(
                 finish(id, TransferState.CANCELLED, null)
             }
         }
+    }
+
+    private suspend fun fetchImage(dir: File, offer: JSONObject) {
+        val id = offer.getString("image_id")
+        val size = offer.getLong("size")
+        val mime = offer.getString("mime")
+        val file = File(dir, id + if (mime == "image/png") ".png" else ".jpg")
+        val complete = try {
+            dir.mkdirs()
+            val request = auth(Request.Builder().url(url("/v1/clipboard/$id"))).build()
+            http.newCall(request).executeCancellable().use { response ->
+                response.code == 200 && response.body.byteStream().use { copyExactly(it, file, size) } == offer.getString("sha256")
+            }
+        } catch (e: IOException) {
+            false
+        }
+        if (!complete) {
+            file.delete()
+            return
+        }
+        dir.listFiles()?.forEach { if (it != file) it.delete() }
+        _events.tryEmit(PhoneEvent.ClipboardImage(file, mime))
+    }
+
+    /** The hash of what was written, or null if it was not exactly [size] bytes. */
+    private fun copyExactly(input: InputStream, file: File, size: Long): String? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(CHUNK)
+        var total = 0L
+        file.outputStream().use { out ->
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                total += n
+                if (total > size) return null
+                out.write(buffer, 0, n)
+                digest.update(buffer, 0, n)
+            }
+        }
+        return if (total == size) sha256Hex(digest) else null
     }
 
     private fun remember(id: String): Boolean {

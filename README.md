@@ -98,6 +98,15 @@ Com o Tailscale ligado, o computador escuta também no endereço do Tailscale, e
 
 Várias fotos de uma vez viram uma só notificação no computador, com **Mostrar na pasta**.
 
+### Imagens copiadas
+
+Desligado por padrão. Com a opção ligada, uma captura de tela ou imagem copiada num computador (até 20 MB) pode ser colada nos outros aparelhos, sem ser salva como arquivo recebido:
+
+- **No celular:** ligue **Ajustes → Imagens copiadas** no app. Para colar, segure o dedo no campo de texto e toque em **Colar**; o app onde você cola precisa aceitar imagens. Com essa opção, uma foto compartilhada do celular também fica pronta para colar no computador.
+- **Entre computadores:** ligue **Preferências → Imagens copiadas entre os computadores** nos dois.
+
+Quando o que foi copiado tem texto e imagem, como células de uma planilha, vai o texto.
+
 ### Abrir direto no computador
 
 Desligado por padrão. Ligue em **Ajustes → Abrir no computador o que eu enviar**, no app do celular. A partir daí, o que você mandar pelo app ou pelo Compartilhar abre sozinho no computador: links no navegador, e fotos, vídeos, áudios, PDFs e textos no app padrão. Se mandar vários arquivos de uma vez, abre a pasta. O que você copia continua só indo para a área de transferência. Programas, scripts e qualquer outro tipo de arquivo nunca abrem sozinhos: ficam na pasta e na notificação.

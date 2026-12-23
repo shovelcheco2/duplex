@@ -47,8 +47,10 @@ class DuplexServer:
         app.router.add_post("/v1/group/join", self._join)
         app.router.add_get("/v1/events", self._events)
         app.router.add_delete("/v1/device", self._unpair)
-        app.router.add_put("/v1/transfers/{transfer_id}/content", self._upload)
-        app.router.add_get("/v1/transfers/{transfer_id}/content", self._download)
+        app.router.add_put("/v1/transfers/{item_id}/content", self._upload)
+        app.router.add_get("/v1/transfers/{item_id}/content", self._download)
+        app.router.add_put("/v1/clipboard/{item_id}", self._upload_image)
+        app.router.add_get("/v1/clipboard/{item_id}", self._download_image)
         return app
 
     async def _pair(self, request: web.Request) -> web.Response:
@@ -153,11 +155,11 @@ class DuplexServer:
         device = self._authenticate(request)
         if device is None:
             return _error(401, "unauthorized")
-        transfer_id = request.match_info["transfer_id"]
-        if not protocol.is_uuid(transfer_id):
+        item_id = request.match_info["item_id"]
+        if not protocol.is_uuid(item_id):
             return _error(404, "not_found")
         try:
-            return await handler(device.id, transfer_id, request)
+            return await handler(device.id, item_id, request)
         except TransferError as e:
             return _error(e.status, e.code)
 
@@ -170,6 +172,16 @@ class DuplexServer:
 
     async def _download(self, request: web.Request) -> web.StreamResponse:
         return await self._content(request, self.hub.transfers.serve)
+
+    async def _upload_image(self, request: web.Request) -> web.StreamResponse:
+        async def handler(device_id, image_id, req):
+            await self.hub.receive_image(device_id, image_id, req)
+            return web.Response(status=204)
+
+        return await self._content(request, handler)
+
+    async def _download_image(self, request: web.Request) -> web.StreamResponse:
+        return await self._content(request, self.hub.serve_image)
 
 
 async def start(server: DuplexServer, sock: socket.socket) -> web.AppRunner:

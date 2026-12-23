@@ -97,6 +97,20 @@ def test_pairing_and_text_through_dbus(tmp_path, bus):
                 await ws.send_str(protocol.build("clipboard.set", {"text": "do celular"}))
                 assert await wait_signal(signals, "ClipboardReceived") == ("do celular",)
 
+                await ws.send_str(protocol.build("hello", {"name": "Pixel", "capabilities": ["clipboard_image"]}))
+                while (await receive(ws)).type != "hello":
+                    pass
+                assert await call(bus, "WantsClipboardImages") == (True,)
+                png = protocol.PNG_SIGNATURE + b"imagem"
+                assert await call(bus, "SendClipboardImage", "say", "image/png", png) == (True,)
+                while (offer := await receive(ws)).type != "clipboard.image":
+                    pass
+                assert offer.payload["size"] == len(png)
+                await service.hub._place_image(png)
+                await wait_signal(signals, "ClipboardImageReceived")
+                mime, data = await call(bus, "GetClipboardImage")
+                assert (mime, bytes(data)) == ("image/png", png)
+
             with pytest.raises(GLib.Error, match="NotFound"):
                 await call(bus, "SendText", "ss", "00000000-0000-4000-8000-000000000000", "ninguém")
             with pytest.raises(GLib.Error, match="NotFound"):

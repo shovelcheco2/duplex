@@ -61,6 +61,16 @@ XML = f"""
     <method name="SendClipboard">
       <arg type="s" name="text" direction="in"/><arg type="u" name="devices" direction="out"/>
     </method>
+    <method name="WantsClipboardImages"><arg type="b" direction="out"/></method>
+    <method name="SendClipboardImage">
+      <arg type="s" name="mime" direction="in"/><arg type="ay" name="data" direction="in"/>
+      <arg type="b" name="sent" direction="out"/>
+    </method>
+    <method name="GetClipboardImage">
+      <arg type="s" name="mime" direction="out"/><arg type="ay" name="data" direction="out"/>
+    </method>
+    <method name="SetClipboardImages"><arg type="b" name="enabled" direction="in"/></method>
+    <signal name="ClipboardImageReceived"/>
     <signal name="ClipboardReceived"><arg type="s" name="text"/></signal>
     <signal name="FileReceived">
       <arg type="s" name="transfer_id"/><arg type="s" name="name"/><arg type="s" name="path"/><arg type="s" name="mime"/>
@@ -156,6 +166,8 @@ class Ipc:
             self._signal("Changed", "s", "devices")
         elif event == "clipboard-received":
             self._signal("ClipboardReceived", "s", data)
+        elif event == "clipboard-image-received":
+            self._signal("ClipboardImageReceived", "")
         elif event == "file-received":
             self._signal("FileReceived", "ssss", data.id, data.name, data.path or "", data.mime)
         elif event == "group-changed":
@@ -169,7 +181,12 @@ class Ipc:
         if handler is None:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
             return
-        task = asyncio.ensure_future(self._run(handler, params.unpack(), invocation))
+        if method == "SendClipboardImage":
+            # unpack() would turn the bytes into a list of integers.
+            args = (params.get_child_value(0).get_string(), params.get_child_value(1).get_data_as_bytes().get_data() or b"")
+        else:
+            args = params.unpack()
+        task = asyncio.ensure_future(self._run(handler, args, invocation))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -197,7 +214,7 @@ class Ipc:
             name=s.name, host=s.host, port=s.port, paused=s.paused,
             listening=s.host is not None, pairing_remaining=int(s.pairing_remaining),
             download_dir=str(self.hub.download_dir()), pictures_dir=str(self.hub.pictures_dir()),
-            auto_accept=self.hub.auto_accept(), fingerprint=s.identity.fingerprint.hex(),
+            auto_accept=self.hub.auto_accept(), clipboard_images=self.hub.clipboard_images(), fingerprint=s.identity.fingerprint.hex(),
             group=bool(self.hub.group and self.hub.group.id), tailscale=s.tail_host,
         ),))
 
@@ -268,6 +285,24 @@ class Ipc:
 
     async def _m_SendClipboard(self, text):
         return GLib.Variant("(u)", (await self.hub.send_clipboard(text),))
+
+    async def _m_WantsClipboardImages(self):
+        return GLib.Variant("(b)", (self.hub.wants_images(),))
+
+    async def _m_SendClipboardImage(self, mime, data):
+        return GLib.Variant("(b)", (await self.hub.send_clipboard_image(mime, data),))
+
+    async def _m_GetClipboardImage(self):
+        image = self.hub.placed_image
+        if image is None:
+            raise KeyError("image")
+        # Only the Shell extension asks for it, once; no reason to keep megabytes around.
+        self.hub.placed_image = None
+        data = GLib.Variant.new_from_bytes(GLib.VariantType("ay"), GLib.Bytes.new(image.data), True)
+        return GLib.Variant.new_tuple(GLib.Variant("s", image.mime), data)
+
+    async def _m_SetClipboardImages(self, enabled):
+        self.hub.set_clipboard_images(enabled)
 
     async def _m_GetNotification(self, device_id, key):
         item = self.hub.notification(device_id, key)

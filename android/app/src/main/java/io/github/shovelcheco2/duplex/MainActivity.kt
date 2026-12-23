@@ -321,6 +321,7 @@ private fun ConnectedScreen(
     val keepConnected by model.connection.keepConnected.collectAsStateWithLifecycle()
     val autoAccept by model.connection.autoAccept.collectAsStateWithLifecycle()
     val openOnComputer by model.connection.openOnComputer.collectAsStateWithLifecycle()
+    val clipboardImages by model.connection.clipboardImages.collectAsStateWithLifecycle()
     val batteryAlerts by model.connection.batteryAlerts.collectAsStateWithLifecycle()
     val batteryUrgent by model.connection.batteryUrgent.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
@@ -399,7 +400,7 @@ private fun ConnectedScreen(
             }
         }
         item {
-            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, openOnComputer, batteryAlerts, mirror, tile)) {
+            Panel("Ajustes", trailing = if (settings) null else summary(keepConnected, autoAccept, openOnComputer, clipboardImages, batteryAlerts, mirror, tile)) {
                 if (!settings) {
                     Text(
                         "Mostrar ajustes",
@@ -423,6 +424,12 @@ private fun ConnectedScreen(
                         "Abrir no computador o que eu enviar",
                         "Links e arquivos mandados pelo app ou pelo Compartilhar abrem sozinhos no computador. O que você copia continua só indo para a área de transferência.",
                         openOnComputer, model.connection::setOpenOnComputer,
+                    )
+                    Seam()
+                    SettingSwitch(
+                        "Imagens copiadas",
+                        "Capturas de tela e imagens copiadas no computador podem ser coladas aqui, e as fotos que você compartilhar ficam prontas para colar lá.",
+                        clipboardImages, model.connection::setClipboardImages,
                     )
                     Seam()
                     SettingSwitch(
@@ -519,11 +526,13 @@ private fun ConnectedScreen(
 }
 
 private fun summary(
-    keepConnected: Boolean, autoAccept: Boolean, openOnComputer: Boolean, batteryAlerts: Boolean, mirror: Boolean, tile: Boolean,
+    keepConnected: Boolean, autoAccept: Boolean, openOnComputer: Boolean, clipboardImages: Boolean, batteryAlerts: Boolean,
+    mirror: Boolean, tile: Boolean,
 ) =
     listOfNotNull(
         "fixo".takeIf { keepConnected }, "aceite auto".takeIf { autoAccept },
-        "abrir no PC".takeIf { openOnComputer }, "bateria".takeIf { batteryAlerts }, "notificações".takeIf { mirror }, "bloco".takeIf { tile },
+        "abrir no PC".takeIf { openOnComputer }, "imagens copiadas".takeIf { clipboardImages },
+        "bateria".takeIf { batteryAlerts }, "notificações".takeIf { mirror }, "bloco".takeIf { tile },
     )
         .joinToString(" · ").ifEmpty { "padrão" }
 

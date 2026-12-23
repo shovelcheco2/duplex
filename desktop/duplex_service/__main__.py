@@ -10,7 +10,7 @@ from pathlib import Path
 from gi.events import GLibEventLoop
 from gi.repository import Gio, GLib
 
-from . import client, discovery, ipc, notify, presence
+from . import client, discovery, ipc, notify, presence, protocol
 from .pairing import parse_uri
 from .service import DEFAULT_PORT, Service
 
@@ -200,6 +200,14 @@ def _clip(args) -> None:
         sys.exit("Erro: nenhum celular pareado")
 
 
+def _clip_image(args) -> None:
+    data = Path(args.path).read_bytes()
+    mime = "image/png" if data.startswith(protocol.PNG_SIGNATURE) else "image/jpeg"
+    (sent,) = _call(_bus(), "SendClipboardImage", "say", mime, data)
+    if not sent:
+        sys.exit("Erro: nenhum aparelho pareado recebe imagens copiadas")
+
+
 def _transfers(_args) -> None:
     (items,) = _call(_bus(), "ListTransfers")
     for t in items:
@@ -287,6 +295,10 @@ def main() -> None:
     p = sub.add_parser("clip", help="põe um texto na área de transferência dos celulares conectados")
     p.add_argument("text", nargs="?", help="texto (padrão: lê da entrada)")
     p.set_defaults(run=_clip)
+
+    p = sub.add_parser("clip-image", help="manda uma imagem PNG ou JPEG como se tivesse sido copiada aqui")
+    p.add_argument("path")
+    p.set_defaults(run=_clip_image)
 
     for name, method, verb in (
         ("accept", "AcceptTransfer", "aceita"),

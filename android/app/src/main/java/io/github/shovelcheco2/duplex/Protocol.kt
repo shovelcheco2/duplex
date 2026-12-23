@@ -14,6 +14,11 @@ object Protocol {
     const val MAX_FILE_SIZE = 1L shl 40
     const val MAX_HISTORY_IDS = 1000
     const val MAX_ICON_LENGTH = 40_000
+    const val MAX_IMAGE_SIZE = 20L * 1024 * 1024
+    val IMAGE_MIMES = setOf("image/png", "image/jpeg")
+
+    /** Announced only while the user wants copied images here. */
+    const val CLIPBOARD_IMAGE = "clipboard_image"
     val BATTERY_ALERTS = setOf("low", "full")
     val CAPABILITIES = listOf("ping", "status", "text", "link", "transfer", "clipboard", "history", "notifications", "group", "presence", "relay")
     val REJECT_REASONS = setOf("declined", "too_large", "no_space", "expired", "busy")
@@ -174,8 +179,9 @@ object Protocol {
             .put("payload", payload)
             .toString()
 
-    fun hello(name: String, key: String? = null, group: String? = null): String {
-        val payload = JSONObject().put("name", name).put("capabilities", JSONArray(CAPABILITIES))
+    fun hello(name: String, key: String? = null, group: String? = null, images: Boolean = false): String {
+        val caps = if (images) CAPABILITIES + CLIPBOARD_IMAGE else CAPABILITIES
+        val payload = JSONObject().put("name", name).put("capabilities", JSONArray(caps))
         key?.let { payload.put("key", it) }
         group?.let { payload.put("group", it) }
         return build("hello", payload)
@@ -253,6 +259,13 @@ object Protocol {
             p.keySet() - setOf("to", "from") == setOf("text") && textPayload(bare) && route(p)
         },
         "clipboard.set" to ::textPayload,
+        "clipboard.image" to { p ->
+            val size = p.opt("size")
+            val hash = p.opt("sha256") as? String
+            p.keySet() == setOf("image_id", "size", "sha256", "mime") && isUuid(p.get("image_id")) &&
+                (size is Int || size is Long) && (size as Number).toLong() in 1..MAX_IMAGE_SIZE &&
+                hash != null && sha256.matches(hash) && p.get("mime") in IMAGE_MIMES
+        },
         "history.delete" to { p ->
             val ids = p.opt("ids") as? JSONArray
             p.keySet() == setOf("ids") && ids != null && ids.length() in 1..MAX_HISTORY_IDS &&

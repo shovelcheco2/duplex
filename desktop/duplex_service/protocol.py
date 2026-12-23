@@ -17,6 +17,8 @@ MAX_URL_LENGTH = 2048
 MAX_FILE_SIZE = 1 << 40
 MAX_HISTORY_IDS = 1000
 MAX_ICON_LENGTH = 40_000
+MAX_IMAGE_SIZE = 20 * 1024 * 1024
+IMAGE_MIMES = frozenset({"image/png", "image/jpeg"})
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 REJECT_REASONS = frozenset({"declined", "too_large", "no_space", "expired", "busy"})
 RESULT_CODES = frozenset({"bad_hash", "bad_size", "io_error", "cancelled"})
@@ -150,6 +152,19 @@ def _check_offer(payload: dict) -> bool:
         and isinstance(mime, str)
         and len(mime) <= 127
         and _MIME.fullmatch(mime) is not None
+    )
+
+
+def _check_image(payload: dict) -> bool:
+    sha = payload.get("sha256")
+    return (
+        payload.keys() == {"image_id", "size", "sha256", "mime"}
+        and is_uuid(payload["image_id"])
+        and _is_int(payload["size"], 1, MAX_IMAGE_SIZE)
+        and isinstance(sha, str)
+        and _SHA256.fullmatch(sha) is not None
+        and isinstance(payload["mime"], str)
+        and payload["mime"] in IMAGE_MIMES
     )
 
 
@@ -336,6 +351,7 @@ _PAYLOAD_CHECKS = {
     "text.offer": _check_text_offer,
     "link.offer": _check_link,
     "clipboard.set": _check_text,
+    "clipboard.image": _check_image,
     "transfer.offer": _check_offer,
     "history.delete": _check_history_delete,
     "transfer.accept": _check_transfer_ref,

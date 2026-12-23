@@ -1,18 +1,20 @@
 import asyncio
 import base64
+import hashlib
 import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from aiohttp import WSMsgType, web
+from aiohttp import ClientError, WSMsgType, web
 
 from . import protocol
 from .group import Group, member_id
+from .images import ClipboardImage, as_png, clipboard_image
 from .peers import Peers
 from .store import Activity, Device, DeviceStore, Transfer, now
-from .transfers import Transfers
+from .transfers import CHUNK, TransferError, Transfers
 
 log = logging.getLogger("duplex")
 
@@ -26,6 +28,8 @@ Listener = Callable[[str, object], None]
 
 
 CLIPBOARD_TTL = 600.0
+IMAGE_REPLY_TIMEOUT = 15
+IMAGE_UPLOAD_TTL = 60.0
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,7 @@ class Hub:
         self._keys: dict[str, str] = {}
         # Outgoing links to the other computers of the group; set by the service.
         self.peers: Peers | None = None
-        self._relaying: set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task] = set()
         # Whether someone is using this computer, and what the other computers said about themselves.
         self.active = True
         self._presence: dict[str, bool] = {}
@@ -96,8 +100,16 @@ class Hub:
         # Offers sent but not yet acknowledged, re-sent when the device says hello again.
         self._outbox: dict[str, dict[str, str]] = {}
         # Only the latest copy matters; a phone that shows up later gets it if it is still fresh.
-        self._clipboard: tuple[str, float] | None = None
+        self._clipboard: tuple[str | ClipboardImage, float] | None = None
         self._clipboard_sent: set[str] = set()
+        # Phones that asked for copied images, remembered while their screen is off.
+        self._image_phones: set[str] = set()
+        # Image offers from other computers, by device, waiting for the upload.
+        self._incoming_images: dict[str, tuple[dict, float]] = {}
+        # The last image put on this computer's clipboard. The Shell extension hands it back as if it
+        # had been copied here; the hash keeps it from going around the group.
+        self.placed_image: ClipboardImage | None = None
+        self._placed_sha: str | None = None
         self._capabilities: dict[str, frozenset[str]] = {}
         # Last battery alert per device, kept across reconnects so the same state is not announced twice.
         self._battery_alerts: dict[str, tuple[str | None, bool]] = {}
@@ -108,7 +120,7 @@ class Hub:
         # notification.reply id -> (device, future with None on ack or the error code).
         self._replies: dict[str, tuple[str, asyncio.Future[str | None]]] = {}
         self._listeners: list[Listener] = []
-        self.transfers = Transfers(store, self._deliver, self.emit, self.target_dir, self.auto_accept)
+        self.transfers = Transfers(store, self._deliver, self._transfer_event, self.target_dir, self.auto_accept)
         self.transfers.uploader = self.upload_for
 
     def download_dir(self) -> Path:
@@ -127,6 +139,14 @@ class Hub:
 
     def set_auto_accept(self, enabled: bool) -> None:
         self.store.set_setting("auto_accept", "1" if enabled else "0")
+        self.emit("settings-changed")
+
+    def clipboard_images(self) -> bool:
+        """Copied images between the computers of the group; each phone has its own switch."""
+        return self.store.setting("clipboard_images") == "1"
+
+    def set_clipboard_images(self, enabled: bool) -> None:
+        self.store.set_setting("clipboard_images", "1" if enabled else "0")
         self.emit("settings-changed")
 
     def set_pictures_dir(self, path: Path) -> None:
@@ -178,6 +198,8 @@ class Hub:
         removed = self.store.remove(device_id)
         self._outbox.pop(device_id, None)
         self._battery_alerts.pop(device_id, None)
+        self._image_phones.discard(device_id)
+        self._incoming_images.pop(device_id, None)
         self._forget_notifications(device_id)
         ws = self._sessions.pop(device_id, None)
         if ws is not None:
@@ -268,6 +290,10 @@ class Hub:
         match msg.type:
             case "hello":
                 self._capabilities[device.id] = frozenset(msg.payload["capabilities"])
+                if "clipboard_image" in msg.payload["capabilities"]:
+                    self._image_phones.add(device.id)
+                else:
+                    self._image_phones.discard(device.id)
                 await self._group_hello(device, msg.payload)
                 await ws.send_str(protocol.build("hello", self._hello()))
                 if self._in_group(device.id):
@@ -301,9 +327,7 @@ class Hub:
                     self.emit("battery-alert", BatteryAlert(device.id, alert[0], msg.payload["battery"], alert[1]))
             case "text.offer" | "link.offer" if "to" in msg.payload:
                 # Not awaited: the session keeps reading while the other phone answers.
-                task = asyncio.ensure_future(self._relay(device, ws, msg))
-                self._relaying.add(task)
-                task.add_done_callback(self._relaying.discard)
+                self._spawn(self._relay(device, ws, msg))
             case "text.offer" | "link.offer":
                 kind = msg.type.removesuffix(".offer")
                 content = msg.payload["text" if kind == "text" else "url"]
@@ -311,6 +335,7 @@ class Hub:
                 if self.store.add_activity(item):
                     log.info("%s recebido de %r", kind, device.name)
                     self.emit("activity-added", item)
+                    self._placed_sha = None
                     # Sharing a text or link to the computer is meant to be pasted there.
                     self.emit("clipboard-received", content)
                     if msg.payload.get("open"):
@@ -330,7 +355,14 @@ class Hub:
             case "clipboard.set":
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
                 log.info("área de transferência recebida de %r", device.name)
+                self._placed_sha = None
                 self.emit("clipboard-received", msg.payload["text"])
+            case "clipboard.image":
+                if self.computer_member(device.id) is None or not self.clipboard_images():
+                    await ws.send_str(protocol.build("error", {"code": "disabled", "re": msg.id}))
+                    return
+                self._incoming_images[device.id] = (msg.payload, time.monotonic())
+                await ws.send_str(protocol.build("ack", {"re": msg.id}))
             case "transfer.offer":
                 await ws.send_str(protocol.build("ack", {"re": msg.id}))
                 await self.transfers.on_message(device.id, msg)
@@ -510,6 +542,7 @@ class Hub:
     async def send_clipboard(self, text: str) -> int:
         """Returns how many paired phones will get it, now or when they connect."""
         protocol.parse(protocol.build("clipboard.set", {"text": text}))
+        self._placed_sha = None
         self._clipboard = (text, time.monotonic())
         self._clipboard_sent = set()
         for device_id in list(self._sessions):
@@ -519,12 +552,128 @@ class Hub:
     async def _deliver_clipboard(self, device_id: str) -> None:
         if self._clipboard is None or device_id in self._clipboard_sent:
             return
-        text, at = self._clipboard
+        content, at = self._clipboard
         if time.monotonic() - at > CLIPBOARD_TTL:
             self._clipboard = None
             return
-        if await self._deliver(device_id, protocol.build("clipboard.set", {"text": text})):
+        if isinstance(content, ClipboardImage):
+            if self.computer_member(device_id) is not None:
+                if self.clipboard_images():
+                    # Not awaited: the answer arrives through the same link that called this.
+                    self._clipboard_sent.add(device_id)
+                    self._spawn(self._push_image(device_id, content))
+            elif "clipboard_image" in self._capabilities.get(device_id, ()):
+                # Counts as sent only once the phone has downloaded it.
+                await self._deliver(device_id, content.offer())
+        elif await self._deliver(device_id, protocol.build("clipboard.set", {"text": content})):
             self._clipboard_sent.add(device_id)
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def wants_images(self) -> bool:
+        """Whether copying an image here would send it anywhere."""
+        ids = {d.id for d in self.store.list()}
+        return bool(self._image_phones & ids) or (
+            self.clipboard_images() and any(self.computer_member(i) is not None for i in ids)
+        )
+
+    async def send_clipboard_image(self, mime: str, data: bytes) -> bool:
+        """False when nobody wants it, or it is the image that has just arrived from another device."""
+        image = clipboard_image(mime, data)
+        if image.sha256 == self._placed_sha or not self.wants_images():
+            return False
+        self._placed_sha = None
+        held = (image, time.monotonic())
+        self._clipboard = held
+        self._clipboard_sent = set()
+
+        def release():
+            if self._clipboard is held:
+                self._clipboard = None
+
+        asyncio.get_running_loop().call_later(CLIPBOARD_TTL, release)
+        for device in self.store.list():
+            await self._deliver_clipboard(device.id)
+        return True
+
+    async def _push_image(self, device_id: str, image: ClipboardImage) -> None:
+        code = "offline"
+        link = self._link(device_id)
+        raw = image.offer()
+        message_id = protocol.parse(raw).id
+        future = asyncio.get_running_loop().create_future()
+        self._replies[message_id] = (device_id, future)
+        try:
+            if link is not None and await link.send(raw):
+                code = await asyncio.wait_for(future, IMAGE_REPLY_TIMEOUT) or await link.upload_image(image)
+        except (TimeoutError, OSError, ClientError) as e:
+            log.warning("falha ao mandar a imagem copiada: %s", e)
+        finally:
+            self._replies.pop(message_id, None)
+        if code is not None and self._clipboard is not None and self._clipboard[0] is image:
+            self._clipboard_sent.discard(device_id)
+
+    async def serve_image(self, device_id: str, image_id: str, request: web.Request) -> web.StreamResponse:
+        held = self._clipboard
+        if (
+            held is None or not isinstance(held[0], ClipboardImage) or held[0].id != image_id
+            or device_id not in self._image_phones
+        ):
+            raise TransferError(404, "not_found")
+        image = held[0]
+        response = web.StreamResponse(headers={"Content-Type": image.mime})
+        response.content_length = len(image.data)
+        await response.prepare(request)
+        for start in range(0, len(image.data), CHUNK):
+            await response.write(image.data[start:start + CHUNK])
+        await response.write_eof()
+        if self._clipboard is held:
+            self._clipboard_sent.add(device_id)
+        return response
+
+    async def receive_image(self, device_id: str, image_id: str, request: web.Request) -> None:
+        offer, at = self._incoming_images.get(device_id, ({}, 0.0))
+        if offer.get("image_id") != image_id or time.monotonic() - at > IMAGE_UPLOAD_TTL:
+            raise TransferError(404, "not_found")
+        del self._incoming_images[device_id]
+        if request.content_length != offer["size"]:
+            raise TransferError(400, "bad_size")
+        data = bytearray()
+        while chunk := await request.content.read(CHUNK):
+            data += chunk
+            if len(data) > offer["size"]:
+                raise TransferError(400, "bad_size")
+        if hashlib.sha256(data).hexdigest() != offer["sha256"]:
+            raise TransferError(422, "bad_hash")
+        log.info("imagem copiada recebida (%s bytes)", len(data))
+        await self._place_image(bytes(data))
+
+    async def _place_image(self, data: bytes) -> None:
+        png = await as_png(data)
+        if png is None:
+            return
+        sha = hashlib.sha256(png).hexdigest()
+        self.placed_image = ClipboardImage("", "image/png", png, sha)
+        self._placed_sha = sha
+        self.emit("clipboard-image-received")
+
+    def _transfer_event(self, event: str, data: object = None) -> None:
+        self.emit(event, data)
+        # What a phone shares is meant to be pasted, when that phone has copied images turned on.
+        if (
+            event == "file-received" and isinstance(data, Transfer) and data.device_id in self._image_phones
+            and data.mime.startswith("image/") and data.size <= protocol.MAX_IMAGE_SIZE and data.path
+        ):
+            self._spawn(self._place_file(Path(data.path)))
+
+    async def _place_file(self, path: Path) -> None:
+        try:
+            await self._place_image(await asyncio.to_thread(path.read_bytes))
+        except OSError as e:
+            log.warning("imagem recebida não pôde ser lida: %s", e)
 
     async def send_file(self, device_id: str, path: Path, transfer_id: str | None = None) -> Transfer:
         self._require_paired(device_id)

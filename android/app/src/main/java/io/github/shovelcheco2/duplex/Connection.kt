@@ -3,6 +3,7 @@ package io.github.shovelcheco2.duplex
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.io.File
 import java.util.Base64
 
 class DuplexApplication : Application() {
@@ -151,6 +154,17 @@ class Connection(private val app: Application) {
     private val _openOnComputer = MutableStateFlow(prefs.getBoolean(OPEN_ON_COMPUTER, false))
     val openOnComputer: StateFlow<Boolean> = _openOnComputer.asStateFlow()
 
+    private val imageDir = File(app.cacheDir, "clipboard")
+    private val _clipboardImages = MutableStateFlow(prefs.getBoolean(CLIPBOARD_IMAGES, false))
+    val clipboardImages: StateFlow<Boolean> = _clipboardImages.asStateFlow()
+
+    fun setClipboardImages(enabled: Boolean) {
+        prefs.edit().putBoolean(CLIPBOARD_IMAGES, enabled).apply()
+        _clipboardImages.value = enabled
+        peers.value.forEach { it.phone.announce() }
+        if (!enabled) scope.launch(Dispatchers.IO) { imageDir.deleteRecursively() }
+    }
+
     private val _batteryAlerts = MutableStateFlow(prefs.getBoolean(BATTERY_ALERTS, false))
     val batteryAlerts: StateFlow<Boolean> = _batteryAlerts.asStateFlow()
 
@@ -259,6 +273,8 @@ class Connection(private val app: Application) {
             locate = { fingerprint, current -> discovery.find(fingerprint, current) ?: groupAddress(fingerprint, current) },
             onMoved = { address -> scope.launch { moveTo(cred.deviceId, address) } },
             history = HistoryFile(app.filesDir, cred.deviceId),
+            imageDir = imageDir,
+            clipboardImages = { _clipboardImages.value },
             groupHello = { membership.signer.key to membership.id },
         ),
     )
@@ -421,6 +437,7 @@ class Connection(private val app: Application) {
         if (peers.value.isEmpty()) {
             battery.stop()
             notifications.cancelAll()
+            scope.launch(Dispatchers.IO) { imageDir.deleteRecursively() }
         }
         refresh()
         message?.let(_messages::tryEmit)
@@ -601,6 +618,7 @@ class Connection(private val app: Application) {
             PhoneEvent.Hello -> onHello(from)
             is PhoneEvent.GroupSync -> onGroupSync(event.payload)
             is PhoneEvent.Clipboard -> copyToClipboard(app, event.text)
+            is PhoneEvent.ClipboardImage -> copyImageToClipboard(app, event.file, event.mime)
             is PhoneEvent.Received -> {
                 // Something sent from the computer is meant to be pasted here.
                 copyToClipboard(app, event.activity.content)
@@ -623,6 +641,7 @@ class Connection(private val app: Application) {
         private const val KEEP_CONNECTED = "keep_connected"
         private const val AUTO_ACCEPT = "auto_accept"
         private const val OPEN_ON_COMPUTER = "open_on_computer"
+        private const val CLIPBOARD_IMAGES = "clipboard_images"
         private const val BATTERY_ALERTS = "battery_alerts"
         private const val BATTERY_URGENT = "battery_urgent"
         private const val MIRROR_NOTIFICATIONS = "mirror_notifications"
@@ -644,4 +663,11 @@ fun parseAddress(value: String): Address? {
 
 fun copyToClipboard(context: Context, text: String) {
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Duplex", text))
+}
+
+/** Android lets whichever app pastes it read this one file. */
+fun copyImageToClipboard(context: Context, file: File, mime: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.clipboard", file)
+    val clip = ClipData(ClipDescription("Duplex", arrayOf(mime)), ClipData.Item(uri))
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }

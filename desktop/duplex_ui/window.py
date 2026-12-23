@@ -795,6 +795,17 @@ class Window(Adw.ApplicationWindow):
         group.add(self._folder_row("Outros arquivos", "download_dir", "SetDownloadDir"))
         page.add(group)
 
+        group = Adw.PreferencesGroup(title="Área de transferência")
+        images = Adw.SwitchRow(
+            title="Imagens copiadas entre os computadores",
+            subtitle="Uma captura de tela ou imagem copiada em um pode ser colada no outro. Ligue nos dois. "
+                     "Para o celular, a chave fica nos Ajustes do app.",
+        )
+        images.set_active(self.state.get("clipboard_images", False))
+        images.connect("notify::active", lambda row, _p: self._call("SetClipboardImages", "b", row.get_active()))
+        group.add(images)
+        page.add(group)
+
         group = Adw.PreferencesGroup(title="Serviço")
         pause = Adw.SwitchRow(title="Pausar", subtitle="Desconecta o celular e para de escutar na rede")
         pause.set_active(self.state.get("paused", False))

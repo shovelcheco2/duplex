@@ -135,9 +135,11 @@ class InteropTest {
         val received = Files.createTempDirectory("duplex-phone").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         var autoAccept = false
+        var images = false
         // The upload is a .bin, which the desktop never opens: this checks it accepts the flag without launching anything.
         val phone = Phone(
             cred, "Teste JVM", DirSink(received), scope, autoAccept = { autoAccept }, openOnArrival = { true },
+            imageDir = File(received, "copiadas"), clipboardImages = { images },
             groupHello = { groupKey to null },
         )
         val events = java.util.concurrent.CopyOnWriteArrayList<PhoneEvent>()
@@ -198,6 +200,19 @@ class InteropTest {
             until("área de transferência guardada") { events.contains(PhoneEvent.Clipboard("copiado com o celular fora")) }
             assertArrayEquals(download, File(received, waiting.name).readBytes())
             waiting.delete()
+
+            val shot = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + Random(3).nextBytes(400_000)
+            val print = File(received.parentFile, "duplex-print-${System.nanoTime()}.png").also { it.writeBytes(shot) }
+            images = true
+            phone.announce()
+            until("imagem copiada no celular") {
+                runCatching { cli("clip-image", print.path) }
+                events.any { it is PhoneEvent.ClipboardImage }
+            }
+            assertArrayEquals(shot, events.filterIsInstance<PhoneEvent.ClipboardImage>().last().file.readBytes())
+            print.delete()
+            images = false
+            phone.announce()
 
             cli("clip", "copiado no computador")
             until("área de transferência no celular") { events.contains(PhoneEvent.Clipboard("copiado no computador")) }
