@@ -100,7 +100,7 @@ Várias fotos de uma vez viram uma só notificação no computador, com **Mostra
 
 ### Imagens copiadas
 
-Desligado por padrão. Com a opção ligada, uma captura de tela ou imagem copiada num computador (até 20 MB) pode ser colada nos outros aparelhos, sem ser salva como arquivo recebido:
+Desligado por padrão. Com a opção ligada, uma captura de tela, imagem ou arquivo PNG ou JPEG copiado num computador (um por vez, até 20 MB) pode ser colada nos outros aparelhos, sem ser salva como arquivo recebido:
 
 - **No celular:** ligue **Ajustes → Imagens copiadas** no app. Para colar, segure o dedo no campo de texto e toque em **Colar**; o app onde você cola precisa aceitar imagens. Com essa opção, uma foto compartilhada do celular também fica pronta para colar no computador.
 - **Entre computadores:** ligue **Preferências → Imagens copiadas entre os computadores** nos dois.

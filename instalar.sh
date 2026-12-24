@@ -88,10 +88,16 @@ sed "s#@BINDIR@#$bin#" "$source_dir/packaging/$app_id.Service.service" >"$prefix
 sed "s#@BINDIR@#$bin#" "$source_dir/packaging/$app_id.desktop" >"$prefix/applications/$app_id.desktop"
 cp "$source_dir/packaging/$app_id.svg" "$prefix/icons/hicolor/scalable/apps/"
 # The Shell extension is what lets copy and paste cross between the computer and the phone.
+extension_changed=
+cmp -s "$source_dir/gnome-extension/extension.js" "$extension_dir/extension.js" || extension_changed=1
 mkdir -p "$extension_dir"
 cp "$source_dir/gnome-extension/metadata.json" "$source_dir/gnome-extension/extension.js" "$extension_dir/"
 if gnome-extensions enable "$extension_uuid" 2>/dev/null; then
     extension_note="Área de transferência comum ativa."
+    # The Shell keeps running the code it loaded at login.
+    if [ -n "$extension_changed" ]; then
+        extension_note="A área de transferência comum mudou: saia da sessão e entre de novo para usar a versão nova."
+    fi
 else
     set_extension_enabled on
     extension_note="A área de transferência comum começa a funcionar no próximo login."

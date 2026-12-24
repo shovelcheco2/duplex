@@ -90,8 +90,13 @@ export default class DuplexExtension extends Extension {
 
     _readAndSend() {
         const types = this._clipboard.get_mimetypes(St.ClipboardType.CLIPBOARD);
-        if (types.some(t => SECRET_TYPES.includes(t) || FILE_TYPES.includes(t)))
+        if (types.some(t => SECRET_TYPES.includes(t)))
             return;
+        if (types.some(t => FILE_TYPES.includes(t))) {
+            if (types.includes('text/uri-list'))
+                this._sendImageFile();
+            return;
+        }
         // Spreadsheets and documents offer a picture of the text too; the text is what gets pasted.
         if (!types.some(t => t.startsWith('text/plain') || t === 'UTF8_STRING' || t === 'STRING')) {
             const mime = IMAGE_TYPES.find(t => types.includes(t));
@@ -109,20 +114,69 @@ export default class DuplexExtension extends Extension {
         });
     }
 
-    _sendImage(mime) {
+    _ifImagesWanted(send) {
         this._call('WantsClipboardImages', null, reply => {
-            if (!reply.get_child_value(0).get_boolean())
-                return;
-            this._clipboard.get_content(St.ClipboardType.CLIPBOARD, mime, (_c, bytes) => {
-                const size = bytes?.get_size() ?? 0;
-                if (!this._bus || size === 0 || size > MAX_IMAGE)
+            if (reply.get_child_value(0).get_boolean())
+                send();
+        });
+    }
+
+    _sendImage(mime) {
+        this._ifImagesWanted(() => {
+            this._clipboard.get_content(St.ClipboardType.CLIPBOARD, mime, (_c, bytes) => this._sendBytes(mime, bytes));
+        });
+    }
+
+    // An image copied in the file manager is just its address; other apps can only paste its content.
+    _sendImageFile() {
+        this._ifImagesWanted(() => {
+            this._clipboard.get_content(St.ClipboardType.CLIPBOARD, 'text/uri-list', (_c, list) => {
+                const uris = new TextDecoder().decode(list?.toArray() ?? new Uint8Array())
+                    .split(/\r?\n/).filter(line => line && !line.startsWith('#'));
+                if (!this._bus || uris.length !== 1 || !uris[0].startsWith('file://'))
                     return;
-                this._fromPhone = null;
-                this._call('SendClipboardImage', GLib.Variant.new_tuple([
-                    new GLib.Variant('s', mime),
-                    GLib.Variant.new_from_bytes(new GLib.VariantType('ay'), bytes, true),
-                ]));
+                this._readImageFile(Gio.File.new_for_uri(uris[0])).catch(() => {
+                    // The file is gone or cannot be read: nothing to send.
+                });
             });
         });
+    }
+
+    async _readImageFile(file) {
+        const info = await new Promise((resolve, reject) => {
+            file.query_info_async(
+                'standard::type,standard::content-type,standard::size', Gio.FileQueryInfoFlags.NONE,
+                GLib.PRIORITY_DEFAULT, null, (_f, res) => {
+                    try {
+                        resolve(file.query_info_finish(res));
+                    } catch (e) {
+                        reject(e);
+                    }
+                });
+        });
+        const mime = info.get_content_type();
+        if (info.get_file_type() !== Gio.FileType.REGULAR || !IMAGE_TYPES.includes(mime) || info.get_size() > MAX_IMAGE)
+            return;
+        const bytes = await new Promise((resolve, reject) => {
+            file.load_bytes_async(null, (_f, res) => {
+                try {
+                    resolve(file.load_bytes_finish(res)[0]);
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        });
+        this._sendBytes(mime, bytes);
+    }
+
+    _sendBytes(mime, bytes) {
+        const size = bytes?.get_size() ?? 0;
+        if (!this._bus || size === 0 || size > MAX_IMAGE)
+            return;
+        this._fromPhone = null;
+        this._call('SendClipboardImage', GLib.Variant.new_tuple([
+            new GLib.Variant('s', mime),
+            GLib.Variant.new_from_bytes(new GLib.VariantType('ay'), bytes, true),
+        ]));
     }
 }
