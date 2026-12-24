@@ -242,8 +242,9 @@ class Hub:
 
     async def close_sessions(self) -> None:
         """Ends every session, so stopping the server does not wait for devices to hang up."""
-        for ws in list(self._sessions.values()):
-            await ws.close(code=1001, message=b"shutdown")
+        await asyncio.gather(*(
+            ws.close(code=WS_CLOSE_GOING_AWAY, message=b"shutdown") for ws in list(self._sessions.values())
+        ))
 
     async def disconnect(self, device_id: str) -> None:
         ws = self._sessions.get(device_id)

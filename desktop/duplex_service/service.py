@@ -20,6 +20,9 @@ from .store import DeviceStore
 log = logging.getLogger("duplex")
 
 DEFAULT_PORT = 41730
+CLOSE_TIMEOUT = 1.0
+# aiohttp applies it twice: waiting for a request to finish and again after cancelling it.
+HANDLER_TIMEOUT = 0.5
 NETWORK_CHECK_INTERVAL = 5.0
 
 
@@ -88,7 +91,7 @@ class Service:
         self.hub.emit(event, data)
 
     async def start(self) -> None:
-        self._runner = web.AppRunner(self.server.app(), access_log=None)
+        self._runner = web.AppRunner(self.server.app(), access_log=None, shutdown_timeout=HANDLER_TIMEOUT)
         await self._runner.setup()
         await self._apply_network()
         await self.hub.peers.update()
@@ -97,12 +100,20 @@ class Service:
     async def stop(self) -> None:
         if self._monitor is not None:
             self._monitor.cancel()
-        await self.hub.peers.close()
-        await self.hub.close_sessions()
-        await self._close_site()
-        if self._runner is not None:
-            await self._runner.cleanup()
-        self.store.close()
+        try:
+            # Any of these can wait on a device that is asleep or gone, and logout waits for this service.
+            async with asyncio.timeout(CLOSE_TIMEOUT):
+                await asyncio.gather(self.hub.transfers.close(), self.hub.peers.close(), self.hub.close_sessions())
+        except TimeoutError:
+            log.info("encerrando sem esperar quem não respondeu")
+        except Exception:
+            log.exception("falha ao encerrar as conexões")
+        try:
+            await self._close_site()
+            if self._runner is not None:
+                await self._runner.cleanup()
+        finally:
+            self.store.close()
 
     async def _watch_network(self) -> None:
         while True:

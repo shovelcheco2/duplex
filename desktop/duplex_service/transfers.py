@@ -236,6 +236,13 @@ class Transfers:
         await self._send(item.device_id, protocol.build("transfer.reject", {"transfer_id": transfer_id, "reason": reason}))
         return item
 
+    async def close(self) -> None:
+        """Interrupts what is moving and waits for each partial file to be removed."""
+        tasks = list(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     async def cancel(self, transfer_id: str) -> Transfer:
         item = self._items.get(transfer_id)
         if item is None or item.finished:

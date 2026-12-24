@@ -223,6 +223,6 @@ class Peers:
             self._links[member] = Link(self, record)
 
     async def close(self) -> None:
-        for link in self._links.values():
-            await link.close()
+        links = list(self._links.values())
         self._links.clear()
+        await asyncio.gather(*(link.close() for link in links))
