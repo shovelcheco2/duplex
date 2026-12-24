@@ -15,7 +15,7 @@ from .reply import ReplyWindow, is_reply  # noqa: E402
 from .window import Window  # noqa: E402
 
 APP_ID = "io.github.shovelcheco2.Duplex"
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 
 
 class Application(Adw.Application):
