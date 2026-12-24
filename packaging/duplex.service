@@ -12,11 +12,13 @@ RestartSec=5
 TimeoutStopSec=10
 NoNewPrivileges=yes
 ProtectSystem=strict
+# The system image decoder writes to /tmp and sets up its own sandbox over netlink.
+ReadWritePaths=/tmp
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=graphical-session.target
