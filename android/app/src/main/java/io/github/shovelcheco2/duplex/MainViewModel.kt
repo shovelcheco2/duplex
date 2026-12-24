@@ -3,6 +3,7 @@ package io.github.shovelcheco2.duplex
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +18,37 @@ data class UiState(
 )
 
 /** Screen state on top of the app-wide [Connection]. */
-class MainViewModel(app: Application) : AndroidViewModel(app) {
+class MainViewModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     val connection = app.connection
+
+    private var shown = false
+
+    /** Writing a text or picking files, possibly in another app: coming back must not change the computer. */
+    private var composing: Boolean
+        get() = saved["composing"] ?: false
+        set(value) = saved.set("composing", value)
+
+    fun startComposing() {
+        connection.keepShown()
+        composing = true
+    }
+
+    fun endComposing() {
+        composing = false
+    }
+
+    // Survives rotation, which restarts the activity without the user leaving the app.
+    fun onShown() {
+        if (shown) return
+        shown = true
+        connection.setVisible(true)
+        if (!composing) connection.followInUse()
+    }
+
+    fun onHidden() {
+        shown = false
+        connection.setVisible(false)
+    }
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -48,7 +78,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun sendLink(url: String) = act { connection.sendLink(url) }
 
     fun sendClipboard(text: String) = act {
-        show("Pronto para colar em ${connection.sendClipboard(text)}")
+        show("Pronto para colar em ${connection.sendClipboard(text, connection.credential.value?.deviceId)}")
     }
 
     fun sendUris(uris: List<Uri>) = launchBusy { connection.sendUris(uris) }

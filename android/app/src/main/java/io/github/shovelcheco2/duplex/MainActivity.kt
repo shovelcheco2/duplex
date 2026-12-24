@@ -111,12 +111,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        connection.setVisible(true)
+        model.onShown()
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) connection.setVisible(false)
+        if (!isChangingConfigurations) model.onHidden()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        connection.settle()
     }
 
     // The Play services scanner runs in its own process and returns only the
@@ -371,6 +376,7 @@ private fun ConnectedScreen(
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        model.endComposing()
         if (uris.isNotEmpty()) model.sendUris(uris)
     }
     val entries = remember(transfers, activity) {
@@ -389,14 +395,23 @@ private fun ConnectedScreen(
         }
         item {
             Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SendButton(R.drawable.ic_file, "Arquivo", enabled = !state.busy, Modifier.weight(1f)) { picker.launch(arrayOf("*/*")) }
+                SendButton(R.drawable.ic_file, "Arquivo", enabled = !state.busy, Modifier.weight(1f)) {
+                    model.startComposing()
+                    picker.launch(arrayOf("*/*"))
+                }
                 SendButton(R.drawable.ic_clipboard, "Copiado", enabled = true, Modifier.weight(1f)) {
                     val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
                     val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
                     if (text.isNullOrBlank()) model.show("Nada copiado para enviar") else model.sendClipboard(text)
                 }
-                SendButton(R.drawable.ic_text, "Texto", enabled = true, Modifier.weight(1f)) { compose = "text" }
-                SendButton(R.drawable.ic_link, "Link", enabled = true, Modifier.weight(1f)) { compose = "link" }
+                SendButton(R.drawable.ic_text, "Texto", enabled = true, Modifier.weight(1f)) {
+                    model.startComposing()
+                    compose = "text"
+                }
+                SendButton(R.drawable.ic_link, "Link", enabled = true, Modifier.weight(1f)) {
+                    model.startComposing()
+                    compose = "link"
+                }
             }
         }
         item {
@@ -516,8 +531,12 @@ private fun ConnectedScreen(
     compose?.let { kind ->
         ComposeDialog(
             kind = kind,
-            onDismiss = { compose = null },
+            onDismiss = {
+                model.endComposing()
+                compose = null
+            },
             onSend = { value ->
+                model.endComposing()
                 compose = null
                 if (kind == "text") model.sendText(value) else model.sendLink(value)
             },
@@ -548,7 +567,8 @@ private fun ConnectionPanel(
         Link.Revoked -> "despareado no computador" to Console.bad
         is Link.Failed -> "sem conexão · ${link.message}" to Console.wait
     }
-    Panel("Conexão") {
+    val online = computers.count { links[it.deviceId] == Link.Online }
+    Panel("Conexão", trailing = if (online > 1) "$online conectados" else null) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 cred.serverName, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,

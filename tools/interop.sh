@@ -11,7 +11,7 @@ fi
 
 work=$(mktemp -d)
 cli() { XDG_DATA_HOME="$work/data" PYTHONPATH="$root/desktop" "$root/.venv/bin/python" -u -m duplex_service "$@"; }
-trap '[ -f "$work/serve.log" ] && tail -40 "$work/serve.log" >&2; kill "$server" "$pairing" "${approver:-}" 2>/dev/null || true; exec 3>&-; rm -rf "$work"' EXIT
+trap '[ -f "$work/serve.log" ] && tail -40 "$work/serve.log" >&2; kill "${idle:-}" "${server:-}" "${pairing:-}" "${approver:-}" 2>/dev/null || true; exec 3>&-; rm -rf "$work"' EXIT
 wait_for() {
     for _ in $(seq 100); do
         if eval "$1"; then return 0; fi
@@ -21,6 +21,10 @@ wait_for() {
     cat "$work"/*.log >&2
     exit 1
 }
+
+"$root/.venv/bin/python" "$root/tools/idle_desktop.py" &
+idle=$!
+wait_for "gdbus call --session -d org.gnome.ScreenSaver -o /org/gnome/ScreenSaver -m org.gnome.ScreenSaver.GetActive >/dev/null 2>&1"
 
 cli serve --host 127.0.0.1 --port 0 --name Interop >"$work/serve.log" 2>&1 &
 server=$!

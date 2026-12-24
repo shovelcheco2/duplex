@@ -32,6 +32,21 @@ class ComputersTest {
     }
 
     @Test
+    fun openingTheAppShowsTheComputerInUseAsLinksAndPresenceArrive() {
+        val desktop = Reach("pc", Link.Connecting)
+        val laptop = Reach("note", Link.Connecting)
+        fun shown(vararg computers: Reach) = chooseTarget(null, "pc", computers.toList())
+        assertEquals("pc", shown(desktop, laptop))
+        assertEquals("note", shown(desktop, laptop.copy(link = on)))
+        assertEquals("note", shown(desktop, laptop.copy(link = on, inUse = false)))
+        // Both online before the idle one says so, then after.
+        assertEquals("pc", shown(desktop.copy(link = on), laptop.copy(link = on)))
+        assertEquals("note", shown(desktop.copy(link = on, inUse = false), laptop.copy(link = on)))
+        assertEquals("pc", shown(desktop.copy(link = on, inUse = false), laptop.copy(link = on, inUse = false)))
+        assertEquals("pc", shown(desktop.copy(link = off), laptop.copy(link = off)))
+    }
+
+    @Test
     fun summaryNamesOnlineComputersElseTheSelectedOne() {
         assertEquals(Summary(null, off), summarize(emptyList(), null))
         assertEquals(Summary("PC", on), summarize(listOf("PC" to on), "PC"))

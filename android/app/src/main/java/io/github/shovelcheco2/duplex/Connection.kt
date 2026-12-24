@@ -21,6 +21,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -87,7 +88,9 @@ fun chooseTarget(requested: String?, selected: String?, computers: List<Reach>):
     return online.firstOrNull()?.id ?: preferred
 }
 
-private class Peer(val cred: Credential, val phone: Phone)
+private class Peer(val cred: Credential, val phone: Phone) {
+    fun reach() = Reach(cred.deviceId, phone.link.value, phone.active.value)
+}
 
 /**
  * The sessions with every paired computer, shared by the screen, the share sheet, the quick
@@ -133,6 +136,11 @@ class Connection(private val app: Application) {
         if (list.isEmpty()) flowOf(emptyMap())
         else combine(list.map { p -> p.phone.link.map { p.cred.deviceId to it } }) { it.toMap() }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    private val reach: Flow<List<Reach>> = peers.flatMapLatest { list ->
+        if (list.isEmpty()) flowOf(emptyList())
+        else combine(list.map { p -> combine(p.phone.link, p.phone.active) { _, _ -> p.reach() } }) { it.toList() }
+    }
 
     val summary: StateFlow<Summary> = combine(peers, links, selected) { list, map, chosen ->
         summarize(list.map { it.cred.serverName to (map[it.cred.deviceId] ?: Link.Offline) }, chosen?.cred?.serverName)
@@ -279,7 +287,35 @@ class Connection(private val app: Application) {
         ),
     )
 
+    private var following: Job? = null
+
+    /**
+     * On opening the app, shows the computer in use. Links and presence take a moment to arrive, so it
+     * keeps adjusting for a few seconds, always from the user's last choice rather than from its own guess.
+     */
+    fun followInUse() {
+        following?.cancel()
+        if (moving.value) return
+        val chosen = prefs.getString(SELECTED, null)
+        following = scope.launch {
+            withTimeoutOrNull(FOLLOW_MS) {
+                reach.collect { list -> chooseTarget(null, chosen, list)?.let { selectedId.value = it } }
+            }
+        }
+    }
+
+    /** A touch settles the screen, unless what it shows is offline and the right computer may still connect. */
+    fun settle() {
+        if (link.value == Link.Online) following?.cancel()
+    }
+
+    /** Sending something from the screen counts as choosing the computer it shows. */
+    fun keepShown() {
+        selected.value?.let { select(it.cred.deviceId) }
+    }
+
     fun select(deviceId: String) {
+        following?.cancel()
         prefs.edit().putString(SELECTED, deviceId).apply()
         selectedId.value = deviceId
     }
@@ -456,8 +492,7 @@ class Connection(private val app: Application) {
     /** The computer a send from outside the app would go to, or null when none is paired. */
     fun target(requested: String? = null): Credential? {
         val list = peers.value
-        val reach = list.map { Reach(it.cred.deviceId, it.phone.link.value, it.phone.active.value) }
-        val id = chooseTarget(requested, selected.value?.cred?.deviceId, reach)
+        val id = chooseTarget(requested, selected.value?.cred?.deviceId, list.map { it.reach() })
         return list.firstOrNull { it.cred.deviceId == id }?.cred
     }
 
@@ -648,6 +683,7 @@ class Connection(private val app: Application) {
         private const val BACKGROUND_TIP_DISMISSED = "background_tip_dismissed"
         private const val SELECTED = "selected_computer"
         private const val ONLINE_TIMEOUT_MS = 8_000L
+        private const val FOLLOW_MS = 8_000L
         private const val WAKE_CONNECT_MS = 15_000L
         private const val WAKE_STAY_MS = 60_000L
     }

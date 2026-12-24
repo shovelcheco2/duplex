@@ -148,6 +148,7 @@ class InteropTest {
             phone.updateStatus(42, false, "low")
             phone.start()
             withTimeout(10_000) { phone.link.first { it == Link.Online } }
+            until("computador ligado e sem uso") { !phone.active.value }
             until("bateria no desktop") { cli("status").contains("Teste JVM  conectado, bateria 42%") }
 
             // The computer founds the group on this hello and admits the phone, signed in Python, checked in Kotlin.
