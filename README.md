@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/shovelcheco2/duplex/main/instalar.s
 
 O script instala tudo em `~/.local`, sem `sudo`: o app no menu, o serviço de usuário do systemd (inicia com a sessão), a extensão do GNOME Shell da área de transferência, o item do Nautilus e um ambiente Python próprio. A extensão passa a funcionar no login seguinte. Do repositório clonado, o mesmo vale com `./instalar.sh`.
 
-Para o item **Enviar para** aparecer direto no clique direito do Arquivos, instale `sudo apt install python3-nautilus` e rode o instalador de novo. Sem esse pacote, ele fica em clique direito → Scripts → Enviar com Duplex.
+Para o item **Enviar para** aparecer direto no clique direito do Arquivos, abra Preferências no Duplex e toque em **Instalar** (Ubuntu e Debian; pede a senha do computador e instala o `python3-nautilus`). Sem esse pacote, ele fica em clique direito → Scripts → Enviar com Duplex.
 
 No celular, baixe o `duplex-X.Y.Z.apk` da [última release](https://github.com/shovelcheco2/duplex/releases/latest) e instale. O Android pede para permitir apps de fora da Play Store. Ao atualizar, abra o app uma vez: alguns sistemas, como o HyperOS, não o reabrem sozinhos.
 

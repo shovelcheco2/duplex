@@ -3,6 +3,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
+from . import files_menu
 from .bus import ServiceClient
 from .qr import QrCode
 
@@ -778,6 +779,34 @@ class Window(Adw.ApplicationWindow):
         choose.connect("clicked", pick)
         return row
 
+    def _files_menu_row(self, prefs: Adw.PreferencesDialog) -> Adw.ActionRow:
+        row = Adw.ActionRow(
+            title="Enviar para no clique direito",
+            subtitle="Mostra seus aparelhos no menu do Arquivos. Instala o pacote python3-nautilus e pede a senha do computador.",
+        )
+        button = Gtk.Button(label="Instalar", valign=Gtk.Align.CENTER)
+        row.add_suffix(button)
+        row.set_activatable_widget(button)
+
+        def done():
+            button.set_label("Instalado")
+            toast = Adw.Toast(title="Instalado. Falta fechar as janelas do Arquivos", button_label="Fechar agora", timeout=0)
+            toast.connect("button-clicked", lambda _t: files_menu.close_files())
+            prefs.add_toast(toast)
+
+        def failed(message):
+            button.set_label("Instalar")
+            button.set_sensitive(True)
+            prefs.add_toast(Adw.Toast(title=GLib.markup_escape_text(message), timeout=6))
+
+        def install(_button):
+            button.set_label("Instalando…")
+            button.set_sensitive(False)
+            files_menu.install(done, failed)
+
+        button.connect("clicked", install)
+        return row
+
     def _show_preferences(self) -> None:
         prefs = Adw.PreferencesDialog()
         page = Adw.PreferencesPage()
@@ -805,6 +834,11 @@ class Window(Adw.ApplicationWindow):
         images.connect("notify::active", lambda row, _p: self._call("SetClipboardImages", "b", row.get_active()))
         group.add(images)
         page.add(group)
+
+        if not files_menu.available() and files_menu.can_install():
+            group = Adw.PreferencesGroup(title="Arquivos")
+            group.add(self._files_menu_row(prefs))
+            page.add(group)
 
         group = Adw.PreferencesGroup(title="Serviço")
         pause = Adw.SwitchRow(title="Pausar", subtitle="Desconecta o celular e para de escutar na rede")

@@ -103,13 +103,14 @@ else
     extension_note="A área de transferência comum começa a funcionar no próximo login."
 fi
 # The menu item needs nautilus-python; without it, the same action lives under Scripts.
+# The extension goes in anyway, so installing the package later is enough to get the menu item.
+install -Dm644 "$source_dir/nautilus/duplex_nautilus.py" "$nautilus_extension"
 if ls /usr/lib/*/nautilus/extensions-4/libnautilus-python.so >/dev/null 2>&1; then
-    install -Dm644 "$source_dir/nautilus/duplex_nautilus.py" "$nautilus_extension"
     rm -f "$nautilus_script"
     nautilus_note=""
 else
     install -Dm755 "$source_dir/nautilus/enviar-com-duplex.sh" "$nautilus_script"
-    nautilus_note="Arquivos: clique direito → Scripts → Enviar com Duplex. Para o item direto no menu: sudo apt install python3-nautilus e rode o instalador de novo."
+    nautilus_note="Arquivos: clique direito → Scripts → Enviar com Duplex. Para o item direto no menu: Duplex → Preferências → Enviar para no clique direito."
 fi
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$prefix/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$prefix/icons/hicolor" 2>/dev/null || true
